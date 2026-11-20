@@ -2,7 +2,8 @@
 #
 # teammate_idle_checkpoint.sh — TeammateIdle hook（fires in LEAD session）
 #
-# 新机制（v0.2.3）：按 working-context.md 的修改时间做检查，未通过就以 exit 2 拦下 idle、逼它先 checkpoint。
+# 按 /checkpoint 在 working-context.md 里记下的时间做检查（/remote-collab 的查看成员按修改时间），
+# 未通过就以 exit 2 拦下 idle、逼它先 checkpoint。
 #
 #   teammate 干完一轮、即将 idle → 本 hook 在 lead session 触发，payload 带 teammate_name。
 #   定位该 teammate 工位的 working-context.md，按"距上次落盘多久"决策：
@@ -121,35 +122,70 @@ fi
 wc_file="$teammate_ws/working-context.md"
 nudge_file="$teammate_ws/.checkpoint_nudge_count"
 
-# ---- 检查：working-context.md mtime（主时间戳，每次 checkpoint 必被覆盖写）----
+# ---- 检查：atwz_checkpoint_write.sh 记下的时间 ----
+# /checkpoint 最后运行 atwz_checkpoint_write.sh finish，它在 working-context.md 开头写一行
+#   <!-- checkpoint written by atwz_checkpoint_write.sh; epoch=<秒数> -->
+# 以这个时间为准：文件只是被写过（手写、写了一半、结构不对）不再算 checkpoint。
+# 过渡（钩子先于脚本装上时也不会把成员卡住）：
+#   (a) 没有已安装的 <项目根>/_agent_team_work_zone/resources/scripts/atwz_checkpoint_write.sh
+#       → 旧规则：看 working-context.md 的修改时间；
+#   (b) 脚本已安装、但文件没有 epoch 行（手写的旧格式）→ 也看修改时间，提醒文字加一句"下次请用 begin/finish"；
+#   (c) 有 epoch 行 → 用它。
+# 例外：名字以 -remotewatch 结尾的成员（/remote-collab 的查看成员）。它每轮查看都由 check 脚本
+# 往 working-context.md 写一行记录，这就是它的 checkpoint；它仍按修改时间算，否则每轮都会被提醒。
 # Linux 用 stat -c %Y；BSD/macOS fallback stat -f %m
 wc_mtime=""
 if [ -f "$wc_file" ]; then
     wc_mtime=$(stat -c %Y "$wc_file" 2>/dev/null || stat -f %m "$wc_file" 2>/dev/null || echo "")
 fi
-# 取不到 mtime（文件不存在/stat 失败）→ 放行
-[ -n "$wc_mtime" ] || exit 0
+case "$wc_mtime" in (''|*[!0-9]*) wc_mtime="" ;; esac
+wc_epoch=""
+if [ -f "$wc_file" ]; then
+    wc_epoch=$(head -n 5 "$wc_file" 2>/dev/null | sed -n 's/^<!-- checkpoint written by atwz_checkpoint_write\.sh; epoch=\([0-9][0-9]*\) -->.*$/\1/p' | head -n 1)
+fi
+installed_writer="$project_root/_agent_team_work_zone/resources/scripts/atwz_checkpoint_write.sh"
+hint_script=0
+if [ ! -f "$installed_writer" ]; then
+    by_mtime=1                       # (a) script not installed yet → the old mtime rule
+elif [ -z "$wc_epoch" ]; then
+    by_mtime=1                       # (b) installed, but the file has no epoch line → mtime, plus a hint
+    hint_script=1
+else
+    by_mtime=0                       # (c) epoch line present → use it
+fi
+case "$teammate_name" in (*-remotewatch) by_mtime=1; hint_script=0 ;; esac
+# A missing file is judged as before: pass (only the epoch rule may count from .started alone)
+[ "$by_mtime" -eq 1 ] && [ -z "$wc_mtime" ] && exit 0
 
-# ---- spawn 后宽限：参照时间 = working-context.md mtime 与 .started mtime 中较晚者。
+# ---- spawn 后宽限：参照时间 = 上次 checkpoint 的时间（见上）与 .started mtime 中较晚者。
 # 每个 spawn/reactivate prompt 的第 0 步让 teammate 写 teammates/<name>/.started，
 # 所以刚（重）spawn 时旧的 working-context.md 不会立即触发提醒。未保存工作的上界不变：
 # 刚重生时 teammate 的全部状态就是 working-context.md（.started 之前没有未保存的工作），
 # "距最近一次落盘 / 本次 spawn 中较晚者"恰好就是有丢失风险的工作窗口——
 # 若期间没 checkpoint，spawn 后满 N 分钟的第一次 idle 照常提醒。
-# .started 不存在（旧工位）/ 读不到 / 非数字 → 参照仍为 wc_mtime = 原行为。
-# 上一次 spawn 留下的旧 .started 比 wc 更早 → 不起作用。
-ref_mtime="$wc_mtime"
+# .started 不存在（旧工位）/ 读不到 / 非数字 → 参照只取上次 checkpoint 的时间。
+# 上一次 spawn 留下的旧 .started 比它更早 → 不起作用。
+if [ "$by_mtime" -eq 1 ]; then
+    last_save="$wc_mtime"
+else
+    last_save="$wc_epoch"
+fi
+ref_mtime="$last_save"
 started_file="$teammate_ws/.started"
 if [ -f "$started_file" ]; then
     started_mtime=$(stat -c %Y "$started_file" 2>/dev/null || stat -f %m "$started_file" 2>/dev/null || echo "")
     case "$started_mtime" in
         (''|*[!0-9]*) ;;
-        (*) [ "$started_mtime" -gt "$ref_mtime" ] && ref_mtime="$started_mtime" ;;
+        (*) if [ -z "$ref_mtime" ] || [ "$started_mtime" -gt "$ref_mtime" ]; then ref_mtime="$started_mtime"; fi ;;
     esac
 fi
+# Nothing to compare against (no file / no time / no .started) → pass
+[ -n "$ref_mtime" ] || exit 0
 
 now_epoch=$(date -u +%s)
 age=$((now_epoch - ref_mtime))
+# A recorded time later than now (clock trouble) counts as just written.
+[ "$age" -lt 0 ] && age=0
 
 if [ "$age" -lt "$CHECKPOINT_INTERVAL_SEC" ]; then
     # fresh：距上次落盘 < N 分钟。放它 idle，并清掉 nudge 计数（循环已刹住）。
@@ -174,7 +210,13 @@ fi
 echo $((nudge_count + 1)) > "$nudge_file" 2>/dev/null || true
 
 # exit 2：阻塞该 teammate 的 idle，stderr 直接喂给它，逼它在 idle 前跑 /checkpoint
-mins=$(( (now_epoch - wc_mtime) / 60 ))   # 提示里报"距上次落盘"（不是距 spawn）
 threshold_min=$((CHECKPOINT_INTERVAL_SEC / 60))
-echo "[checkpoint 提醒] 你（${teammate_name}）距上次 /checkpoint 落盘已约 ${mins} 分钟（阈值 ${threshold_min} 分钟）。在进入 idle 之前，请立刻运行 /checkpoint，把当前工作状态写入 working-context.md，以防会话意外中断（SSH 断 / 崩溃）导致最新工作丢失。这是 Rule 13 规定的义务。完成 checkpoint 后即可正常 idle，不会再被重复提醒。 如果你是临时 subagent（不是常驻 teammate），或你没有文件写入工具，请忽略本提醒、正常 idle，并把情况回报给派生你的人。不要重试。" >&2
+if [ -n "$last_save" ]; then
+    mins=$(( (now_epoch - last_save) / 60 ))   # 提示里报"距上次 checkpoint"（不是距 spawn）
+    since="你（${teammate_name}）距上次 /checkpoint 已约 ${mins} 分钟（阈值 ${threshold_min} 分钟）。"
+else
+    since="你（${teammate_name}）这次派生以来还没有记下的 /checkpoint（阈值 ${threshold_min} 分钟）。"
+fi
+[ "$hint_script" -eq 1 ] && since="${since}下次请用 /checkpoint 的 begin/finish 写。"
+echo "[checkpoint 提醒] ${since}在进入 idle 之前，请立刻运行 /checkpoint，把当前工作状态写入 working-context.md，以防会话意外中断（SSH 断 / 崩溃）导致最新工作丢失。这是 Rule 13 规定的义务。完成 checkpoint 后即可正常 idle，不会再被重复提醒。 如果你是临时 subagent（不是常驻 teammate），或你没有文件写入工具，请忽略本提醒、正常 idle，并把情况回报给派生你的人。不要重试。" >&2
 exit 2

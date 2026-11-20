@@ -4,6 +4,38 @@
 
 ---
 
+## v1.3.1 (2026-11-18)
+
+PATCH（向后兼容）：**`/checkpoint` 由脚本定结构和时间；新技能 `/prepare-restart` 在重启前逐个核对成员的 checkpoint；新增工作守则"只在项目根目录里写文件"；`/remote-collab` 的查看成员不再经 `/loop`；团队人数 3~5 人改为建议值，不再是上限**。
+
+### 新增
+- **`/checkpoint` 由脚本定结构和时间。** 新脚本 `resources/scripts/atwz_checkpoint_write.sh`，三个子命令：`begin` 在工位里建两份小草稿（Part A 九节的标题、本次日志条目的各项，都预先写好）；成员只填草稿，不必再读整份旧文件；`finish` 核对九节齐全、各项都有内容、没有留下占位符，才组装出新的 `working-context.md`（`_Last updated:` 时间由脚本写），原子替换旧文件，并接着做 git 保存；核对不过时旧文件原样不动、草稿保留，每处问题各打印一行，补完直接再运行 finish。旧的 Part A 作为一条缩进的"自动保留"条目留在 Part B 末尾，带脚本的标记；带标记的只留最近一份，手写的、旧格式的快照一律不动。上一条日志的逐字原文由脚本换成成员写的一句纪要（"3-4"和"3–4"两种写法都认；上一条的时间不是全文件最新时不降级）。Part B 有"新条目请加在本注释正下方"那行注释的文件按"最新在上"处理，新条目插在注释正下方。条目边界只认带日期的条目标题。`verify` 只核对、不写，输出 `ok last=<时间>`、`incomplete: <缺什么>` 或 `missing`。脚本在 bash 3.2 下可用，zh、en 两份相同。
+- **新技能 `/prepare-restart`（重启前检查）。** 重启、升级或关掉会话之前，lead 让每个在线成员 checkpoint，用 `verify` 逐个核对文件，全部确认后才告诉你可以重启；10 分钟后还有人没确认，就告诉你是谁、什么情况，由你选再等一会儿还是现在就重启。用户可以直接输入 `/prepare-restart`，lead 在你说"要重启""要升级""要关机"时也会自己调用。
+- **`/remote-collab` 的查看成员直接建定时任务。** 不再经 `/loop`：新脚本 `resources/scripts/atwz_cron_expr.sh` 按间隔算出 cron 表达式（避开 :00 和 :30），`atwz_remote_collab.sh` 新子命令 `cron-expr` 从配置取间隔后调用它，查看成员原样抄进 CronCreate。检查提示不以 `/` 开头、不含 `/loop`；重新派生后的第一轮不再记成 2 轮。间隔限定为 1–59 分钟或 1、2、3、4、6、8、12 小时，最长 12 小时，所以 12 轮最多 6 天，定时任务不会到 7 天自动过期。`resources/agents/tracker.md` 的盯守告警模式同样改为直接建定时任务、按记下的 ID 删除。
+
+### 变更
+- **空闲检查钩子 `teammate_idle_checkpoint.sh`** 改看 `finish` 写在 `working-context.md` 开头的时间，不再看文件修改时间：文件只是被写过（手写、写了一半、结构不对）不再算 checkpoint。过渡期间仍按修改时间算：`_agent_team_work_zone/resources/scripts/` 里还没有 `atwz_checkpoint_write.sh` 时，或文件还是没有这一行的旧格式时（后一种情况提醒里加一句"下次请用 /checkpoint 的 begin/finish 写"）。`/remote-collab` 的查看成员（名字以 `-remotewatch` 结尾）仍按修改时间算：它的检查脚本每轮往文件里写一行记录，这就是它的 checkpoint。
+- **`/reactivate-team`**：派生前由 lead 对每个成员运行 `verify`，清单里的"最后 checkpoint 时间"取文件里 `_Last updated:` 的值，不全或缺失的标出来。派生提示里，文件缺失、没有 `_Last updated:`、九节不齐或没有 Part B 时，成员不编内容，照常发回执并在行末加 ` Checkpoint incomplete: <缺什么>`，由 lead 处理；汇报里单列这一行。
+- **新的工作守则：只在项目根目录里写文件。** 新建或修改的文件都放在项目根目录（包含 `_agent_team_work_zone/` 的目录）下，临时文件最多放到 `/tmp` 或 Claude Code 给本会话的临时目录；要写到项目外，或读用户没有指名的项目外文件，先问用户。不想入 git 的产出放在项目里并加进 `.gitignore`。框架技能写明要读的文件、git 写外层仓库的 `.git/`、工具自己的缓存不算越界。写在工作守则第 7 条下面；成员守则摘录加第 11 条（成员先问 lead）；`/spawn-team`、`/add-teammate` 的派生提示和成员 README 模板加一行"边界"，`/quickstart` 的默认范围加一句。
+- **`/checkpoint` 的确认行**：是 lead 或别的成员请你 checkpoint 时，用 SendMessage 把确认行发给它（普通输出到不了对方）。`/prepare-restart` 和 `/bench-teammate` 的请求原文也写明用 SendMessage 回。
+- **工作守则第 13 条**：重启、升级或关机前，lead 先运行 `/prepare-restart`；没有收齐确认之前，不对用户说可以重启。
+- **结束成员会话改用 TaskStop。** `/bench-teammate`、`/onboard`（换成员模型）、`/quickstart`（重派回来的名字带后缀时）和 `/remote-collab`（改团队名的步骤）不再发结构化的关闭请求：Claude Code 文档里没有这种消息，没有给出逐字写法时，有的成员不会发结构化回执，会一直关不掉。TaskStop 报错时才退回结构化关闭请求，消息里附上对方回执的逐字写法。成员被停掉后不要再给它的名字发消息：那会把它带着原有的全部对话重新启动（Claude Code 2.1.316 实测）。所以 `/remote-collab start` 判断查看成员在不在时，先看登记表，`benched` 的直接重新派生，不先发消息。
+- **`/remote-collab check` 按本批计数，只有与本团队无关的改动时不打扰。** `commits=<n>` 和改动文件数改为自上次查看以来的数，不再随本地不合并而累加。一批提交里没有给本团队的文档、没有我方文档的状态变化、排除目录（会议室、归档、两个团队目录）以外没有改动、也没有团队名告警时，只输出 `no updates`，查看成员不发消息、后台脚本不唤起 lead；工作记录和 `remote_seen` 里写 `no updates (<n> commits, nothing for us)`，`status` 看得到。
+- **`/remote-collab` 的推送批准写明范围**：这个批准只管本团队发起的推送；多个团队共用一个工作目录时，任何一个团队推送都会带上所有团队还没推的提交。要分开，就各用一份克隆或 git worktree（代价：同一台机器上的团队之间也只能通过提交和合并交换会议室文档）。
+- **`/remote-collab` 后台脚本方式的摘要目录**改名为 `<团队目录>/remote_collab_digests/`；查看成员方式仍在查看成员工位的 `digests/`。已写在旧目录里的摘要不迁移，留在原处无害。
+- **`_agent_team_work_zone/.gitignore`**：摘要目录的规则收窄，只忽略查看成员工位的 `digests/` 和新的 `remote_collab_digests/`，不再忽略你自己建的其他 `digests/` 目录；补上脚本写入被中断时留下的临时文件（`*.tmp.<进程号>`，逐条列出）；新增 `/checkpoint` 的草稿目录 `.checkpoint_draft/` 和替换文件时的临时文件。
+- 查看成员和盯守告警模式的最小 checkpoint（只写 Part A）改用 `atwz_checkpoint_write.sh begin … --no-journal`，再 `finish`。
+- 团队人数 3~5 人改为建议值，不再写成上限。Claude Code 对成员数没有硬上限（见官方 agent teams 文档）；超过 5 人时，lead 向用户说明一次协调成本和用量会上升，然后照加，不拒绝、也不要求先让别人下线。改动在 /spawn-team、/add-teammate、/onboard，以及 README 的 lead 守则和技能表里。/bench-teammate 也一并改了：不再说成"腾出在线名额"，改为写明临时下线实际省下的两样——重启后无参 /reactivate-team 不唤醒它（每人约 7–8 万 token 的恢复开销），它也不再收到空闲检查提醒。
+
+### Migration（v1.3.0 → v1.3.1）
+- 升级不会因为 `working-context.md` 是旧格式而多提醒：没有脚本记的时间时，空闲检查仍按文件修改时间算，提醒里只加一句"下次请用 begin/finish"。
+- 新技能 `/prepare-restart`：之后重启会话或升级之前，先对 lead 说"准备重启"或输入 `/prepare-restart`，等它说可以重启再关。
+- 新的 `/checkpoint` 不会删除以前手写或旧格式的"自动保留"快照；它只清理自己写的、带标记的快照。
+- `.gitignore` 删掉了旧的 `*/digests/`、`*_team/digests/`、`*_team/teammates/*/digests/` 三行：如果你自己有 `digests/` 目录、一直因为旧规则没入 git，现在它会出现在 `git status` 里，由你决定是否提交。
+- 工作守则有变化（第 7 条加了一条，成员守则摘录加了第 11 条，第 13 条里临时下线（bench）那一段改了措辞，不再说在线成员数受上限约束），各工位 README 里的守则块会被整体替换，旧块备份在各自 README 旁边。空闲检查钩子有变化，升级会重新安装钩子。升级后重启会话，并对每个运行中的团队执行 `/reactivate-team`。
+
+---
+
 ## v1.3.0 (2026-10-28)
 
 MINOR（向后兼容）：**成员模型按你的订阅来定；新技能 `/remote-collab` 让两台机器上的两个团队通过 git 和会议室协作同一个仓库**。

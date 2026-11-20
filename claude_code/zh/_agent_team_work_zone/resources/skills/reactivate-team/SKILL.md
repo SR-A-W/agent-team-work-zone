@@ -113,7 +113,7 @@ Team: <team_name>
    - 角色来源: <role_source.type> (<path or subagent_name>)
    - 模型: <model>
    - 最初 spawn 时间: <spawned_at>
-   - 最后 checkpoint 时间: <取 working-context.md 的 mtime 算"距今多久"（权威值）；并把文件内 `_Last updated:` 头部时间戳作为人读值展示 | "从未 checkpoint"（无 working-context.md）>
+   - 最后 checkpoint 时间: <`verify`（见下）给出的 `last=` 值，并写距今多久 | "不全：<缺什么>" | "从未 checkpoint"（`missing`）>
    - 之前被 revive 过: <revived_count> 次
    （是 /remote-collab 的查看成员时，名字后面加注："（/remote-collab 的查看成员；恢复后会自动接着定时查看）"）
 
@@ -129,7 +129,11 @@ Team: <team_name>
 如果某个 teammate 最后 checkpoint 时间距今很久，它可能无法完整恢复——请你决定是否仍要恢复它。）
 ```
 
-> **"最后 checkpoint 时间"的来源（schema v2）**：teammate 自 v2 起**不再**往 `TEAMMATE_INFO.json` 写 `last_checkpoint_at`（该字段已移除，见 `docs/teammate_info_schema.md`）。权威的"距今多久"取自该 teammate `working-context.md` 的**文件 mtime**（每次 `/checkpoint` 覆写必刷新，也是 idle hook 唯一依据）；展示给人看的时间戳用文件里的 `_Last updated:` 头部行（模型手写、可能带时区不一致，故只作展示、不作权威）。旧装机残留的 `last_checkpoint_at` 字段**容忍但忽略**。
+> **"最后 checkpoint 时间"的来源**：列清单前，对待唤醒集里的每个成员运行
+>
+>     bash {project_root}/_agent_team_work_zone/resources/scripts/atwz_checkpoint_write.sh verify <它工位的绝对路径>
+>
+> 它输出一行：`ok last=<时间>`（文件里 `_Last updated:` 的值，由 `/checkpoint` 的脚本写；升级前写的文件会多一个 ` written_by_hand`，无妨）、`incomplete: <缺什么>`，或 `missing`。清单里"最后 checkpoint 时间"用 `last=` 的值；`incomplete` 和 `missing` 在清单里标出来。此时成员不在线，读它的文件不算"在它干活时去读"。teammate **不再**往 `TEAMMATE_INFO.json` 写 `last_checkpoint_at`（schema v2 已移除，见 `docs/teammate_info_schema.md`）；旧装机残留的这个字段**容忍但忽略**。
 
 > benched 的那行纯属告知——**不要**让用户在此勾选唤醒哪些，也**不要**把 benched 计入"确认 reactivate"的范围。
 
@@ -139,7 +143,7 @@ Team: <team_name>
 
 对**待唤醒集**里的每个 teammate（Step 1 已按调用形态筛好——无参时即 `status ∈ {active, idle}` 按数组顺序，指定调用时即那一个）：
 
-**3.1 准备 spawn prompt**（关键：引导 teammate 读自己工位自恢复）：
+**3.1 准备 spawn prompt**（关键：引导 teammate 读自己工位自恢复）。`{last_checkpoint_time}` 填文件里 `_Last updated:` 的值（即 Step 2 的 `last=`），没有就填 `unknown`：
 
 > **`{project_root}` 必须填绝对路径**——即直接包含 `_agent_team_work_zone/` 的那个目录的绝对路径——通常就是你自己的 session 启动时所在的目录。`git rev-parse --show-toplevel` 只能作参考：先确认 `_agent_team_work_zone/` 就在它下面再用，因为项目只是某个更大仓库的子目录时，它指向的是外层仓库。teammate 的工作目录不一定是项目根（实测：某 teammate 进程运行在 `…/_agent_team_work_zone/<team>`），它的 Bash 里也没有 `CLAUDE_PROJECT_DIR`，所以 prompt 里的相对路径可能失效——`.started` 会写失败而无人察觉。
 
@@ -189,9 +193,10 @@ Before doing anything else:
    append it to the end of your own README.md (you may only edit your own file).
 6. Rule changes: if {project_root}/_agent_team_work_zone/{team_name}/RULES_LEDGER.md exists, read it; record every rule whose id is not yet in the "## Team rule changes" section of your README (create that section directly above the <!-- TEAMMATE_RULES:START --> line; if your README has no such line, put the section at the end of your README; never inside or below that block), and end your receipt line with " ACK <id>, <id>…" (or " Rules: up to date").
 
-If working-context.md looks corrupted, empty, or is missing sections, DO NOT
-invent content — message the team lead via SendMessage asking for guidance
-before starting work.
+If working-context.md is missing, empty, has no "_Last updated:" line, has fewer than
+the 9 Part A sections, or has no Part B, DO NOT invent content: still send the receipt,
+and end its line with " Checkpoint incomplete: <what is missing>". The lead decides
+what to do; wait for its message.
 
 After reading, use the SendMessage tool to send the team lead exactly one line:
 "Resumed from checkpoint at {last_checkpoint_time}. Ready. Model: <model name>, ID: <model ID>"
@@ -240,6 +245,8 @@ Agent(
 **模型核对（成功时）**：回执末尾是 `Model: <name>, ID: <id>`，由 teammate 从自己的系统提示中原样引用。在 Step 4 把该 ID 记为 `model_resolved`。再与登记表的 `model` 及该 teammate README 的「模型 / Model」行比对：别名（`haiku` / `sonnet` / `opus` / `fable`）只要 ID 中包含它（不分大小写）即算一致；具体 ID 则须完全相等。不一致时，在 Step 5 汇报里**标出**——不改登记表的 `model`（它记录的是 spawn 时请求的值，用别名可能是有意的），也不改 teammate 的 README（rule #1；请该 teammate 在下次 /checkpoint 时自己改）。若回执写的是 `Model: not stated` 或没有 ID，不写 `model_resolved`，汇报"模型未确认"。这只是**交叉核对，不是保证**——ID 是 teammate 从系统提示里自报的。
 
 **守则备份（成功时）**：若回执还带有 `Rules healed; old section backed up to <file>`，说明该 teammate 的 README 里有旧守则区并已被替换；备份里保存着那段旧内容，包括写在守则后面的用户笔记。在 Step 5 汇报里提一句，方便用户把不属于守则的内容恢复回去。 回执若带有 `ACK <id>`（例如 `ACK R-20261004-1`），把 RULES_LEDGER.md 里对应的行填上。
+
+**checkpoint 不全（成功时）**：回执行末带 `Checkpoint incomplete: <缺什么>`，或 Step 2 的 `verify` 报 `incomplete` / `missing`，说明该成员在线、但它的文件没能告诉它全部情况。在 Step 5 汇报里单列一行，写明缺什么，并建议用户：把它最近在 roundtable 里的报告和登记表里的任务告诉它，再让它跑一次 `/checkpoint`。在这之前不给它派别的活。
 
 **没读完的文件（成功时）**：回执里带有 `Unread: <文件>`，说明该 teammate 没把这个文件读完。给它派活之前，先让它（按读取提示给的 offset）把文件读完并确认。
 
@@ -318,6 +325,7 @@ Team <team_name> reactivated:
 ⚠ Model mismatch（仅当存在时）: <name>: registry `<model>` / README `<model>` vs reported `<id>`
 ⚠ Rules backup（仅当存在时）: <name>: old rules section saved to <file> — 请检查其中是否有你自己的笔记
 ⚠ Unread files（仅当存在时）: <name>: <file> — 已让它先读完再派活
+⚠ Checkpoint 不全（仅当存在时）: <name>: <缺什么> —— 建议：把它最近的 roundtable 报告和登记表里的任务告诉它，再让它跑一次 /checkpoint
 ⚠ Overdue / unformatted commitments（仅当存在时）: <name>: 过期 <数量>（最早 <条目作出的日期> | 无日期）、未整理格式 <数量> —— 已逐条裁定：已兑现 / 继续保留 / 作废
 
 ❌ Failed to reactivate (M 个):
@@ -346,7 +354,7 @@ Next steps:
 
 ### 如果 working-context.md 损坏
 
-Teammate spawn prompt 里已明确指示——如果文件损坏，teammate 会 SendMessage lead 请示，不盲目开工。
+Step 2 的 `verify` 在派生前就会标出来；spawn prompt 也告诉成员不要编内容，回执行末加 `Checkpoint incomplete: <缺什么>`，等 lead 的消息。按 3.3 的"checkpoint 不全"处理。
 
 ### 如果 TEAMMATE_INFO.json 格式坏了
 

@@ -246,7 +246,7 @@ allowed-tools: Read Write Edit Glob Grep Bash Agent SendMessage ToolSearch TaskS
 - 至少两人，最多按策略的成员人数上限（Pro 时就是固定 2 人）。
 - 成员模型一律用策略里的值（Step C2）；永远不用 `fable`。派生时不传思考强度（对成员不起作用，成员跟着 lead）。
 - 计划模式审批一律关闭（`plan_mode_gating: false`）。
-- 范围：`planner` 和 `reviewer` 只读项目文件，只写本团队的 `roundtable/`；动手的人可以改项目文件。所有人都不碰 `_agent_team_work_zone/` 下别人的工位、`.claude/`、`.git/`。
+- 范围：`planner` 和 `reviewer` 只读项目文件，只写本团队的 `roundtable/`；动手的人可以改项目文件。所有人都不碰 `_agent_team_work_zone/` 下别人的工位、`.claude/`、`.git/`。所有人都只在项目根目录里写文件，临时文件最多放到 `/tmp` 或 Claude Code 给本会话的临时目录。
 - 成员名 `<slug>-<角色>`，角色词从这几个里选：`coder`、`planner`、`setup`、`writer`、`reviewer`、`runner`、`reporter`。
 - 同一角色两人时，写 `coder` 和 `coderb`。不用连字符加数字，免得和系统自动加的后缀混淆。
 
@@ -372,13 +372,13 @@ lineup:
 4. 还没到截止时间 → 开下一次计时。
 
 **重派回来的名字带了后缀**（例如请求 `myproj-coder`，返回的名字是 `myproj-coder-2`）：
-1. 立刻给带后缀的副本发关闭请求：SendMessage 的 message 用 `{"type": "shutdown_request", "reason": "你是多派的，请不要写任何文件，直接同意关闭。"}`。这个请求要等副本的回合结束才送达；在那之前它多半已经用原件的路径跑完了启动步骤并用后缀名发来回执——这些写入内容相同、无害，它的回执按上面的规则忽略。
+1. 立刻用 TaskStop 结束带后缀的副本（`task_id` 填带后缀的名字；TaskStop 是延后加载的工具时，先用 ToolSearch 加载，查询 `select:TaskStop`）。它在被停掉前多半已经用原件的路径跑完了启动步骤、用后缀名发来回执——这些写入内容相同、无害，它的回执按上面的规则忽略。停掉后不要再给带后缀的名字发任何消息（会把它重新启动）。TaskStop 报错 → 退回结构化关闭请求，写法同 `/bench-teammate` Step 3 的退路。
 2. 换一个新的角色名：在原角色词后加字母，`coder` → `coderb` → `coderc`，跳过已被占用的。
 3. **先**建新名的工位骨架（/spawn-team 6b）、在登记表里加新名的条目（6c 的带校验写入），**再**用新名派生。派生提示里的所有路径和名字都用新名。
 4. 原名的登记项移到 `offboarded_teammates`，注明"启动失败，已由 <新名> 替代"；原名的工位目录原样留着。
 5. 在阵容记录末尾补一句。
 6. 新名的这次派生，算作这个角色的一次重派。
-7. 截止时副本还没同意关闭 → 记下，结束消息里列出它。
+7. 副本没能停掉（TaskStop 和退路都没成功）→ 记下，结束消息里列出它。
 
 **到截止时间还没回执的成员**：
 - 登记表里把它的 `status` 记为 `failed_to_reactivate`（用 6c 的带校验写入）。

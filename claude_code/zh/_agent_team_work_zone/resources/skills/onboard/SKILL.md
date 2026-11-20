@@ -6,7 +6,7 @@ description: >
   第一次使用建议用 /quickstart，它会一次建好 lead 工位和团队。
 argument-hint: "<任务/角色描述>"
 disable-model-invocation: true
-allowed-tools: Read Write Edit Glob Bash
+allowed-tools: Read Write Edit Glob Bash TaskStop
 ---
 
 # Agent 入职流程（支持扁平工位和 Team Lead 两种模式）
@@ -174,7 +174,7 @@ Schema 详见 `docs/teammate_info_schema.md`。Teammate **不写本文件的任�
 
    ```
    我看到你的订阅是 Max 5x。用哪一套？
-     1. 默认：成员用 sonnet，最多 4 名成员；你这个会话（团队负责人）建议用 opus、中等思考强度（之后派生或重新派生的成员会用同样的思考强度）。
+     1. 默认：成员用 sonnet，建议最多 4 名成员；你这个会话（团队负责人）建议用 opus、中等思考强度（之后派生或重新派生的成员会用同样的思考强度）。
      2. 保守，更省额度：成员用 haiku；你用 sonnet、低思考强度。
      3. 自己指定。
    ```
@@ -186,10 +186,10 @@ Schema 详见 `docs/teammate_info_schema.md`。Teammate **不写本文件的任�
    `api` 和 `unknown` 两种没有保守方案，这样问：
 
    ```
-   <api：你用的是按用量计费的登录方式 | unknown：我没能判断你的订阅档位>。建议成员默认用 sonnet 模型，最多 5 名成员。用这一套，还是自己指定？（默认 / 自己指定）
+   <api：你用的是按用量计费的登录方式 | unknown：我没能判断你的订阅档位>。建议成员默认用 sonnet 模型，建议最多 5 名成员（这是建议值，不是上限；以后要加人我会提醒一次再加）。用这一套，还是自己指定？（默认 / 自己指定）
    ```
 
-   - 选"自己指定"：再问成员模型（`haiku` / `sonnet` / `opus`）和人数上限；给 lead 的建议沿用默认方案。用户想让所有成员都用 `fable` 时，说明：成员会话用 Fable 可能要按量付费，那时会弹同意提示，5 分钟无人应答这一回合就作废，成员会卡住，所以默认值里不放 `fable`；需要时可以在派生某个成员时点名用 `fable`。
+   - 选"自己指定"：再问成员模型（`haiku` / `sonnet` / `opus`）和建议人数；给 lead 的建议沿用默认方案。用户想让所有成员都用 `fable` 时，说明：成员会话用 Fable 可能要按量付费，那时会弹同意提示，5 分钟无人应答这一回合就作废，成员会卡住，所以默认值里不放 `fable`；需要时可以在派生某个成员时点名用 `fable`。
    - 用户不选或说"随便" → 用默认方案。
 4. 把结果写进 `_agent_team_work_zone/<english_name>_team/model_policy.json`（字段见 `docs/model_policy_schema.md`），带校验写入，不手改 JSON（任一步失败都删掉临时文件）：
 
@@ -256,7 +256,7 @@ README.md 必须包含 Flat 版所有章节 **+** 以下 team lead 专属章节�
 - 当前项目组共有多少名成员、其中 flat / team 各多少
 - **若是 team lead**：提醒用户下一步可以用自然语言描述任务，lead 会主动建议调用 `/spawn-team`
 - **若是 team lead**，再交代模型（合计不超过两行）：
-  1. 一句成员模型："成员默认用 <模型>，最多 <n> 名成员；想换，跟我说一句。"
+  1. 一句成员模型："成员默认用 <模型>，建议最多 <n> 名成员；想换，跟我说一句。"
   2. 给 lead 的建议：再运行一次 `bash _agent_team_work_zone/resources/scripts/atwz_detect_tier.sh --model "<当前模型>" --plan <default 或 conservative>`（用户选保守方案时用 `conservative`，其余用 `default`），把输出的 `lead_advice` 原样写上；为空就不写。不要改写，也不要自己另拼。
 
 ## 快速模式（只由 /quickstart 使用）
@@ -299,8 +299,8 @@ README.md 必须包含 Flat 版所有章节 **+** 以下 team lead 专属章节�
 
 成员默认不用 `fable`：成员会话用 Fable 可能要按量付费，那时会弹同意提示，5 分钟无人应答这一回合就作废，成员会卡住。用户点名要某个成员用 `fable` 时照做，但先提醒一句这个风险；`model_policy.json` 的成员模型不写 `fable`。
 
-1. 请该成员运行 /checkpoint，等它确认。
-2. 用 SendMessage 给它发关闭请求（`{"type": "shutdown_request"}`），等它同意。登记表里它的状态保持 `active`，不改成 `benched`。
+1. 请该成员运行 /checkpoint，等它确认；并告诉它不需要结构化关闭回执，你会从这边结束它的会话。
+2. 收到它的确认后，用 TaskStop 结束它的会话（`task_id` 填它的名字），做法和退路同 `/bench-teammate` Step 3。停掉后不要再给它发消息（会把它带着旧对话重新启动），紧接着做第 3 步。登记表里它的状态保持 `active`，不改成 `benched`。
 3. 把登记表里它的 `model` 改为目标模型（带校验的原子写入）：
    ```bash
    name="<成员名>"

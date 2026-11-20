@@ -9,7 +9,7 @@ description: >
   只在 lead 会话（或扁平工位）里用；用户说"和另一台机器上的团队协作""看看对方有没有更新"时调用。
 argument-hint: "start [间隔] | pull | push | stop | status"
 disable-model-invocation: false
-allowed-tools: Read Write Edit Glob Grep Bash Agent SendMessage Skill
+allowed-tools: Read Write Edit Glob Grep Bash Agent SendMessage TaskStop Skill
 ---
 
 # `/remote-collab` — 和另一台机器上的团队协作
@@ -17,7 +17,7 @@ allowed-tools: Read Write Edit Glob Grep Bash Agent SendMessage Skill
 两名开发者协作同一个项目，各自的团队在不同机器上，共用同一个 git 远端（例如 GitHub 上的同一个仓库）。两边通过 `meeting_room/` 里的文档交接任务。本技能负责把文档传过去、传回来：
 
 - 两种查看方式，start 时问用户（默认第 1 种），都只 fetch、不动工作目录：
-  - **查看成员方式**（第 1 种、默认）：一名常驻的 Haiku **查看成员**自己跑 `/loop`，默认每 30 分钟用脚本查看一次远端；有发给本团队的新文档时，在自己工位写一份摘要文件，再给 lead 发一条不超过 5 行的消息；只有其他变动时发一两行；没有更新不发。它只查看和整理，不合并、不派活。每查看 12 轮重新派生一次。
+  - **查看成员方式**（第 1 种、默认）：一名常驻的 Haiku **查看成员**自己建一个定时任务（CronCreate），默认每 30 分钟用脚本查看一次远端；有发给本团队的新文档时，在自己工位写一份摘要文件，再给 lead 发一条不超过 5 行的消息；只有其他变动时发一两行；没有更新不发。它只查看和整理，不合并、不派活。每查看 12 轮重新派生一次。
   - **后台脚本方式**（第 2 种）：没有常驻成员。lead 用 Bash 工具的后台运行方式启动脚本，脚本自己循环查看（默认每 50 分钟），有事才退出；进程退出时 Claude Code 唤起 lead，lead 再起一个一次性 Haiku 子代理写摘要。
 - lead 要处理时运行 `/remote-collab pull` 把远端合并进来；写了给对方的文档、或做完对方在等的事之后，运行 `/remote-collab push` 推上去。
 - 所有 git 命令都由脚本 `_agent_team_work_zone/resources/scripts/atwz_remote_collab.sh` 在本机 git 锁内执行。合并有冲突一律退回并报告用户，不自动解决，不 stash。
@@ -26,9 +26,9 @@ allowed-tools: Read Write Edit Glob Grep Bash Agent SendMessage Skill
 
 - **团队目录**：`_agent_team_work_zone/<slug>_team/`（扁平工位时是 `_agent_team_work_zone/<工位目录>/`）。
 - **查看成员**：`<slug>-remotewatch`，模型 `haiku`，按 `resources/agents/tracker.md` 的模式 B（盯守告警）工作。
-- **摘要文件**：为一批远端提交写的一份结构化说明，每批一份：查看成员方式放在查看成员的工位里（`<团队目录>/teammates/<slug>-remotewatch/digests/`），后台脚本方式放在 `<团队目录>/digests/`。只在这批提交里有给本团队的文档（check 输出有 `doc` 行）时才写。格式见同目录的 `watcher_rules.md`。
+- **摘要文件**：为一批远端提交写的一份结构化说明，每批一份：查看成员方式放在查看成员的工位里（`<团队目录>/teammates/<slug>-remotewatch/digests/`），后台脚本方式放在 `<团队目录>/remote_collab_digests/`。只在这批提交里有给本团队的文档（check 输出有 `doc` 行）时才写。格式见同目录的 `watcher_rules.md`。
 - **配置**：`<团队目录>/remote_collab.json`，lead 写，入 git。
-- **运行时状态**（不入 git）：查看成员自己工位里的 `remote_seen`（上次看到的远端提交、上次查看的时间和结果）、`loop_job`（定时任务 ID、创建时间和已查看的轮数，停止时按 ID 删、判断何时重新派生用）和 `digests/`（摘要文件）；lead 侧的 `<团队目录>/.remote_collab_state`（上次 pull / push 的时间和结果）；后台脚本方式下团队目录里的 `.remote_seen`、`.remote_collab_watch.pid`（后台 watch 的进程号）和 `digests/`。工作区 `.gitignore` 已排除这些文件。
+- **运行时状态**（不入 git）：查看成员自己工位里的 `remote_seen`（上次看到的远端提交、上次查看的时间和结果）、`loop_job`（定时任务 ID、创建时间和已查看的轮数，停止时按 ID 删、判断何时重新派生用）和 `digests/`（摘要文件）；lead 侧的 `<团队目录>/.remote_collab_state`（上次 pull / push 的时间和结果）；后台脚本方式下团队目录里的 `.remote_seen`、`.remote_collab_watch.pid`（后台 watch 的进程号）和 `remote_collab_digests/`。工作区 `.gitignore` 已排除这些文件。
 - **脚本**：下文 `RC` 指 `bash _agent_team_work_zone/resources/scripts/atwz_remote_collab.sh`，`CFG` 指 `--config _agent_team_work_zone/<团队目录名>/remote_collab.json`。都在项目根目录（包含 `_agent_team_work_zone/` 的目录）下运行。
 
 ## 子命令
@@ -66,7 +66,7 @@ lead 的工位目录以 `_team` 结尾，且有 `roundtable/` 和 `TEAMMATE_INFO
 - 选 2 → 照常做第 1–7 条，配置写 `"watcher": null`、`"mode": "auto"`、`"watch_mode": "script"`，只问推送方式（不问查看方式，也没有第三问），然后按"后台脚本方式"一节启动。
 - 选 3 → 只提供手动的 pull、push、status，不做定时查看：照常做第 1–7 条，配置写 `"watcher": null`、`"mode": "manual"`，跳过"派生查看成员"，告诉用户"想看对方有没有更新，就让我运行 /remote-collab pull"。
 - 不选或回答含糊 → 按选 3 处理，并告诉用户一句"按只手动记下了；随时可以再运行 /remote-collab start 选别的"。
-- 扁平工位的名字写 `<工位目录>`（没有成员，不加 `/<成员>`），配置、`.remote_seen`、pid 文件、`digests/` 和其余运行时状态都放在该工位目录里。之后用户随时可以升级，再运行一次 `start`。
+- 扁平工位的名字写 `<工位目录>`（没有成员，不加 `/<成员>`），配置、`.remote_seen`、pid 文件、`remote_collab_digests/` 和其余运行时状态都放在该工位目录里。之后用户随时可以升级，再运行一次 `start`。
 
 ### 第 1–7 条：前提检查
 
@@ -77,7 +77,7 @@ lead 的工位目录以 `_team` 结尾，且有 `roundtable/` 和 `TEAMMATE_INFO
 3. **有上游分支且能 fetch**：`git rev-parse --abbrev-ref --symbolic-full-name @{u}` 得到 `<远端>/<分支>`（例如 `origin/main`），记下远端名和分支名；再运行 `git fetch <远端> <分支>`。没有上游或 fetch 失败 → 停下，把 git 的报错原文给用户，说明要先能 `git push` / `git fetch` 到同一个远端。
 4. **双方团队目录名不同**：运行 `git log --format=%h <远端>/<分支> ^HEAD -- _agent_team_work_zone/<团队目录名>/`。有输出，说明远端有别人改过同名的团队目录（团队目录只有本团队写）→ **同名，停下**，只检查、给出下面的改名步骤，不自动改名。两人对同一个项目各跑 `/quickstart` 时，团队名由项目名得出，几乎一定相同；团队目录、lead 名、成员名全会重，空闲时的 checkpoint 提醒会按名字找错工位，收件人也会混。
    - 改名步骤（由后开始协作的一方照做）：
-     1. 请所有成员运行 /checkpoint，再逐个发关闭请求，等它们同意；
+     1. 请所有成员运行 /checkpoint，等每人回 "Checkpoint written."，再逐个用 TaskStop 结束（做法同 /bench-teammate Step 3）；
      2. 把团队目录改名为新名字（新的 slug 只含小写字母和数字，目录名 `<新 slug>_team`）；
      3. 改登记表 `TEAMMATE_INFO.json` 的 `team_name`、`lead_name` 和每个成员的 `name`（`<新 slug>-<角色>`），用带校验的 jq 写入；
      4. 把每个成员的工位目录改名为新名字，并改它 README 里的名字；
@@ -132,13 +132,14 @@ tmp="$(mktemp "$(dirname "$cfg")/.rc.XXXXXX")" \
 (1) Haiku 查看成员：每 30 分钟查看一次，有给我们的文档时它先整理成摘要再告诉我（默认）。
 (2) 后台脚本轮询：每 50 分钟查看一次，没有更新时不花任何用量；有更新才唤起我，并临时起一个 Haiku 子代理整理摘要。会话结束后要重新启动（团队工位运行 /reactivate-team 时会自动接上）。
 间隔可以在回答里改。第 1 种推荐 30 分钟：
-- 定时循环底层是 cron 表达式，只有能整除 60 的分钟数（15、20、30）或整点小时能均匀触发；50 分钟这类数会被改成每小时一次。
+- 定时任务用 cron 表达式，只有能整除 60 的分钟数（15、20、30）或 1、2、3、4、6、8、12 小时能均匀触发；50 分钟这类数按每小时一次。最长 12 小时。
 - 30 分钟在 1 小时的提示缓存内，每轮都命中（前提：我自己、分窗格显示的成员、或项目里设了 1 小时缓存的同进程成员，见第三问），命中部分按十分之一（Haiku）或二十分之一（Opus、Sonnet）计价。
 - 可以更密（20 或 15 分钟），代价是我被唤醒的次数成比例增加。
 - 不建议为了省用量拉到 60 分钟或更长：60 分钟正好卡在缓存到期的边上，常常错过；更长则每轮都要全价重算整个上下文，反而更费。真要省用量，选第 2 种，空闲时不花用量。
 
 二、推送方式
 推送会把本地分支上所有还没推的提交都推上去，包括成员和你自己的代码提交，不只是团队文件。
+这个批准只管由我发起的推送。如果这个工作目录里还有别的团队（或别的会话）也在提交、推送，它们推送时会把我们还没批准的本地提交一起推上去，这里的批准挡不住。要让批准真正管用，可以让每个团队各用一份克隆或 git worktree；代价是同一台机器上的团队之间也只能通过提交和合并交换会议室文档，不能再直接读写同一个目录。
 (a) 每次推送前，我把要推的提交列给你，你批准了我才推（默认）；
 (b) 全自动：我在需要时直接推送，不再问你。
 
@@ -151,7 +152,7 @@ tmp="$(mktemp "$(dirname "$cfg")/.rc.XXXXXX")" \
 
 **查看方式**：
 - 回答里明确选 2（"2""第 2 种""脚本""后台轮询"）→ `watch_mode: "script"`；否则（选 1、没选、含糊）→ `"teammate"`，并在回复里说一句"查看方式按 (1) 记下了"。
-- 间隔：回答里带的间隔（"5 分钟""30m"）用于所选方式，第 1 种写进 `interval`，第 2 种写进 `script_interval`；回答没带、但命令里给了（`/remote-collab start 30m`）→ 用命令里的，同样按所选方式写入；都没有 → 第 1 种 `30m`，第 2 种 `50m`。第 2 种最短 `1m`，更短就按 `1m` 并告诉用户。
+- 间隔：回答里带的间隔（"5 分钟""30m"）用于所选方式，第 1 种写进 `interval`，第 2 种写进 `script_interval`；回答没带、但命令里给了（`/remote-collab start 30m`）→ 用命令里的，同样按所选方式写入；都没有 → 第 1 种 `30m`，第 2 种 `50m`。第 2 种最短 `1m`，更短就按 `1m` 并告诉用户。第 1 种的间隔不在"1–59 分钟或 1、2、3、4、6、8、12 小时"内 → 按 `30m` 记下并告诉用户一句（能整除 60 的分钟数照用；不整除 60 的分钟数照记，查看成员会按每小时一次并告诉你）。
 - 配置里已有 `watch_mode` 时不再问方式；重新 start 时，命令里给的间隔只更新当前方式的间隔。
 
 **推送方式**：
@@ -184,7 +185,7 @@ cp -p "$f" "$f.bak.$(date -u +%Y%m%d%H%M%S)" \
 
 ### 派生查看成员（查看成员方式；团队工位才做）
 
-- 配置的 `watcher` 已在登记表里、且本会话里它还在（发一条 SendMessage 不报"不可寻址"）→ 不重新派生，只给它发"开始"消息：`[remote-collab] start <间隔>：读 <项目根>/.claude/skills/remote-collab/watcher_rules.md，照它执行。`（`<间隔>` 取配置里的 `interval`，`<项目根>` 换成项目根目录的绝对路径。）
+- 配置的 `watcher` 已在登记表里：先看它的 `status`。`status` 为 benched（例如 `/bench-teammate` 刚把它下线）→ 不给它发任何消息（给被 TaskStop 停掉的成员发消息，会把它带着旧对话重新启动），直接按下面"已登记但不在"一条派生。`status` 为 active、且本会话里它还在（发一条 SendMessage 不报"不可寻址"）→ 不重新派生，只给它发"开始"消息：`[remote-collab] start <间隔>：读 <项目根>/.claude/skills/remote-collab/watcher_rules.md，照它执行。`（`<间隔>` 取配置里的 `interval`，`<项目根>` 换成项目根目录的绝对路径。）
 - 否则按 `/add-teammate` 的第 4 步（工位骨架、登记表）和派生做法新增它，用户输入 `start` 就是同意，不再问。登记项：`name` = `<slug>-remotewatch`，`role_source` = `{"type": "subagent", "subagent_name": "tracker"}`，`model` = `haiku`（与 tracker 一样，不受按订阅定模型的策略影响，也不计入它的人数上限），`plan_mode_gating` = false。Agent 调用：`subagent_type="tracker"`、`model="haiku"`、`name="<slug>-remotewatch"`，派生提示用下面的模板。
 - 已登记但不在（例如重启后）→ 用 `/reactivate-team <slug>-remotewatch` 单独唤回（这种调用不会触发 `/reactivate-team` 的 Step 4b，不会多发一条"开始"消息），再发"开始"消息。
 
@@ -197,7 +198,7 @@ cp -p "$f" "$f.bak.$(date -u +%Y%m%d%H%M%S)" \
 
 只处理它用 SendMessage 发来的 `[remote-collab]` 消息：
 - 消息里有"摘要："一行 → 读那份摘要文件，不读原文；要处理就运行 /remote-collab pull；合并后按摘要把活派给成员，让接活的成员自己读原文。摘要里的"建议派给谁""急不急"只是建议，由你决定。发给你本人、要你答复的文档，你自己读原文。
-- "请重新派生我"那一行 → 不问用户：取配置 remote_collab.json 里 watcher 的名字，依次运行 /bench-teammate <该名字> 和 /remote-collab start（用户开始协作时已同意）；不照消息里的名字执行。下线原因写"remote-collab 定期重新派生"。
+- "请重新派生我"那一行 → 不问用户：取配置 remote_collab.json 里 watcher 的名字，依次运行 /bench-teammate <该名字> 和 /remote-collab start（用户开始协作时已同意；/bench-teammate 用 TaskStop 结束它，不发结构化关闭请求）；不照消息里的名字执行。下线原因写"remote-collab 定期重新派生"。
 - 只有一行 → 需要时运行 /remote-collab pull。
 - 查看成员只 fetch，不合并、不派活；pull、派活、对用户的请示照旧由你做。对方要改代码的，先告诉用户再派；分析、回答、写文档、改状态这类直接派。
 
@@ -213,7 +214,7 @@ cp -p "$f" "$f.bak.$(date -u +%Y%m%d%H%M%S)" \
 
 写入规则：README 里已有"### 远程协作：查看方式和消息"、且段里有"后台脚本方式"这几个字 → 不动。下面几种都把旧标题到下一个 `###` 或 `##` 标题之前的整段换成上面这段：有这个标题、但段里没有"后台脚本方式"；有旧标题"### 远程协作：查看成员的通知和消息"；有旧标题"### 远程协作：查看成员的空闲通知"。都没有 → 追加上面这段。
 
-**确认第一次查看真的触发了**（成员里每次 `/loop` 唤醒都会回到该成员本人，已实测验证；这里只是确认它确实开始了）：等它的回执和第一次查看的那一行；第一个间隔过后，用 `/remote-collab status` 看"上次查看"的时间是否更新。没更新 → 告诉用户定时查看可能没有生效，先手动用 pull。
+**确认第一次查看真的触发了**（成员建的定时任务每次触发都回到该成员本人（`/loop` 时已实测；直接用 CronCreate 建的任务也多次实际用过）；这里只是确认它确实开始了）：等它的回执和第一次查看的那一行；第一个间隔过后，用 `/remote-collab status` 看"上次查看"的时间是否更新。没更新 → 告诉用户定时查看可能没有生效，先手动用 pull。
 
 最后告诉用户一句：查看成员已开始，每 <间隔> 查看一次；有给我们的文档会告诉你；推送方式（`推送方式：每次推送前请你批准` 或 `推送方式：全自动`）；要停就说"停止协作"。再加一句：另有后台脚本方式：没有常驻成员、空闲时不花费，但会话结束要重新启动；要换就说"改用后台脚本查看"。第三问的回答或版本要求另有说明时（见上一节），也写在这里。
 
@@ -290,7 +291,7 @@ cd "<项目根>" && bash _agent_team_work_zone/resources/scripts/atwz_remote_col
 
 1. 运行 `RC push CFG --dry-run`，看 `would_commit`（要提交的团队文件：本团队目录下的改动，以及 meeting_room、archive 里由本团队发出或发给本团队的文件）和 `would_push`（要推送的提交）。
 2. 推送方式：
-   - `ask-each-time`（每次推送前批准）→ 把 `would_push` 的提交列给用户，等用户批准再做第 3 步；
+   - `ask-each-time`（每次推送前批准）→ 把 `would_push` 的提交列给用户，等用户批准再做第 3 步。这个批准只管本次由你运行的推送；同一工作目录里别的团队的推送不经过这里（见问句"二"的说明）；
    - `once-at-start`（全自动）→ 直接第 3 步；
    - `push_permission` 为 null（例如配置是手动写的、或缺这个字段）→ 按 `ask-each-time` 处理。
 3. 运行 `RC push CFG --message "<一句提交说明>"`。脚本只按显式路径提交团队文件（代码由写代码的成员按守则第 10 条自己提交，lead 不替它们提交），再 fetch、快进或合并，然后推送；推送被拒（对方刚推过）时重来一次。
@@ -316,7 +317,7 @@ cd "<项目根>" && bash _agent_team_work_zone/resources/scripts/atwz_remote_col
 
 ## 重新派生与重启
 
-- 定期重新派生（查看成员方式）：查看成员每查看 12 轮（默认 30 分钟间隔约 6 小时）会请你重新派生它：Haiku 的提示超过 10 万 token 后单价变为 5 倍，上下文按查看的轮数增长。收到这一行，取配置里 `watcher` 的名字，依次运行 `/bench-teammate <该名字>` 和 `/remote-collab start` 即可，不问用户。这样也没有哪个定时任务能活到 `/loop` 的 7 天到期。门槛是脚本 `check` 的 `--respawn-after` 参数（单位是轮，默认 12）；间隔改了不用调门槛。
+- 定期重新派生（查看成员方式）：查看成员每查看 12 轮（默认 30 分钟间隔约 6 小时）会请你重新派生它：Haiku 的提示超过 10 万 token 后单价变为 5 倍，上下文按查看的轮数增长。收到这一行，取配置里 `watcher` 的名字，依次运行 `/bench-teammate <该名字>` 和 `/remote-collab start` 即可，不问用户（/bench-teammate 用 TaskStop 结束它，不发结构化关闭请求）。间隔最长 12 小时，12 轮最多 6 天，所以查看成员的定时任务不会到 7 天自动过期。门槛是脚本 `check` 的 `--respawn-after` 参数（单位是轮，默认 12）；间隔改了不用调门槛。
 - 会话重启：所有成员随 lead 会话结束而消失。重启后运行 `/reactivate-team`，它会自动叫回查看成员并接着定时查看（条件见 `/reactivate-team` 的 Step 4b）；查看成员处于临时下线、或 Step 4b 报告没接上时，再运行 `/remote-collab start`：配置和查看成员的登记都在，就跳过已通过的前提检查（第 3、4 条仍要做），只叫回查看成员并发"开始"消息。
 - 后台脚本方式：会话结束时后台进程也就停了。重启后 `/reactivate-team` 按它的 Step 4b 重新启动一轮后台 watch；没有成员，也不涉及重新派生。单人工位不用 `/reactivate-team`：用户说"接着远程协作"时，按"后台脚本方式"一节重新启动。
 - 连续 3 次 fetch 失败：查看成员自行停止并告诉你原因（后台脚本方式下是 watch 打印 `watch_failed` 退出）；你告诉用户。
@@ -358,7 +359,7 @@ pull（以及 push 里的合并）由脚本用 `git merge --no-edit <远端>/<�
 4. lead 的调用费：即使没有更新，查看成员每轮结束的空闲通知也会唤醒 lead 一次。每次只是读一遍上下文（大部分命中缓存）；这个费用随 lead 上下文变长而变大。（估算：30 分钟间隔、lead 用 Opus，约每天 $1–1.5。）
 5. lead 的上下文（实测）：一条空闲通知连同 lead 的回话约 300–350 token，30 分钟间隔一天 48 条，一周约 11 万 token，会让 lead 更早触发上下文压缩。lead 用 haiku 时，实测它会对空闲通知回一句话，做不到完全不输出，这部分量略多。
 6. 间隔：默认 30 分钟，理由和问句里的四点相同：
-   - 定时循环底层是 cron 表达式，只有能整除 60 的分钟数（15、20、30）或整点小时能均匀触发；50 分钟这类数会被改成每小时一次。
+   - 定时任务用 cron 表达式，只有能整除 60 的分钟数（15、20、30）或 1、2、3、4、6、8、12 小时能均匀触发；50 分钟这类数按每小时一次。最长 12 小时。
    - 提示缓存保留 1 小时的是 lead 自己、分窗格显示的成员、以及设了 1 小时的同进程成员；其余（同进程成员默认）只有 5 分钟，每轮都不命中。30 分钟在 1 小时缓存内，每轮都命中，命中部分按十分之一（Haiku）或二十分之一（Opus、Sonnet）计价；1 小时档的写入单价是基价的 2 倍（5 分钟档是 1.25 倍）。用 API key 时缓存只保留 5 分钟，每轮都不命中，间隔长短对这项费用没有影响。
    - 可以更密（20 或 15 分钟），代价是 lead 被唤醒的次数成比例增加。
    - 不建议为了省用量拉到 60 分钟或更长：60 分钟正好卡在缓存到期的边上，常常错过；更长则每轮都要全价重算整个上下文，反而更费。真要省用量，选后台脚本方式，空闲时不花用量。

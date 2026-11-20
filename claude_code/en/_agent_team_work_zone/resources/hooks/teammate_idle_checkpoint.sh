@@ -2,7 +2,8 @@
 #
 # teammate_idle_checkpoint.sh — TeammateIdle hook (fires in the LEAD session)
 #
-# New mechanism (v0.2.3): working-context.md mtime gate + exit 2 to force a checkpoint.
+# Gate on the time /checkpoint records in working-context.md (mtime for the /remote-collab
+# watcher) + exit 2 to force a checkpoint.
 #
 #   When a teammate finishes a turn and is about to go idle, this hook fires in the
 #   lead session with the teammate's name in the payload. It locates that teammate's
@@ -131,36 +132,74 @@ fi
 wc_file="$teammate_ws/working-context.md"
 nudge_file="$teammate_ws/.checkpoint_nudge_count"
 
-# ---- Gate: working-context.md mtime (primary timestamp; every checkpoint overwrites it) ----
+# ---- Gate: the time recorded by atwz_checkpoint_write.sh ----
+# /checkpoint ends with atwz_checkpoint_write.sh finish, which writes the line
+#   <!-- checkpoint written by atwz_checkpoint_write.sh; epoch=<seconds> -->
+# near the top of working-context.md. That time is the reference: a file merely being written
+# (by hand, half-finished, wrong structure) no longer counts as a checkpoint.
+# Transition, so a hook installed before the script never wedges anyone:
+#   (a) <project root>/_agent_team_work_zone/resources/scripts/atwz_checkpoint_write.sh not installed
+#       → the old rule: working-context.md mtime;
+#   (b) installed, but the file has no epoch line (hand-written old format) → mtime too, and the
+#       reminder adds "use begin/finish next time";
+#   (c) epoch line present → the epoch.
+# Exception: names ending in -remotewatch (the /remote-collab watcher). Its check script appends
+# a line to working-context.md every round, and that is its checkpoint; it keeps the mtime rule,
+# otherwise it would be reminded every round.
 # Linux uses stat -c %Y; BSD/macOS fallback stat -f %m
 wc_mtime=""
 if [ -f "$wc_file" ]; then
     wc_mtime=$(stat -c %Y "$wc_file" 2>/dev/null || stat -f %m "$wc_file" 2>/dev/null || echo "")
 fi
-# No mtime (file missing / stat failed) → pass
-[ -n "$wc_mtime" ] || exit 0
+case "$wc_mtime" in (''|*[!0-9]*) wc_mtime="" ;; esac
+wc_epoch=""
+if [ -f "$wc_file" ]; then
+    wc_epoch=$(head -n 5 "$wc_file" 2>/dev/null | sed -n 's/^<!-- checkpoint written by atwz_checkpoint_write\.sh; epoch=\([0-9][0-9]*\) -->.*$/\1/p' | head -n 1)
+fi
+installed_writer="$project_root/_agent_team_work_zone/resources/scripts/atwz_checkpoint_write.sh"
+hint_script=0
+if [ ! -f "$installed_writer" ]; then
+    by_mtime=1                       # (a) script not installed yet → the old mtime rule
+elif [ -z "$wc_epoch" ]; then
+    by_mtime=1                       # (b) installed, but the file has no epoch line → mtime, plus a hint
+    hint_script=1
+else
+    by_mtime=0                       # (c) epoch line present → use it
+fi
+case "$teammate_name" in (*-remotewatch) by_mtime=1; hint_script=0 ;; esac
+# A missing file is judged as before: pass (only the epoch rule may count from .started alone)
+[ "$by_mtime" -eq 1 ] && [ -z "$wc_mtime" ] && exit 0
 
-# ---- Post-spawn grace: reference time = the LATER of working-context.md mtime and
+# ---- Post-spawn grace: reference time = the LATER of the last checkpoint time (above) and
 # .started mtime. Step 0 of every spawn/reactivate prompt has the teammate write
 # teammates/<name>/.started, so right after a (re)spawn the old working-context.md does not
 # trigger an immediate nudge. This keeps the bound on unsaved work: right after a respawn the
 # teammate's whole state IS working-context.md (nothing unsaved predates .started), so
 # "time since the later of last save / this spawn" is exactly the window of work at risk —
 # it is nudged at its first idle N minutes after spawn unless it checkpointed meanwhile.
-# .started absent (legacy workstation) / unreadable / non-numeric → ref stays wc_mtime =
-# the previous behaviour. A stale .started from an earlier spawn is older than wc → no effect.
-ref_mtime="$wc_mtime"
+# .started absent (legacy workstation) / unreadable / non-numeric → ref is the last checkpoint
+# time alone. A stale .started from an earlier spawn is older than that → no effect.
+if [ "$by_mtime" -eq 1 ]; then
+    last_save="$wc_mtime"
+else
+    last_save="$wc_epoch"
+fi
+ref_mtime="$last_save"
 started_file="$teammate_ws/.started"
 if [ -f "$started_file" ]; then
     started_mtime=$(stat -c %Y "$started_file" 2>/dev/null || stat -f %m "$started_file" 2>/dev/null || echo "")
     case "$started_mtime" in
         (''|*[!0-9]*) ;;
-        (*) [ "$started_mtime" -gt "$ref_mtime" ] && ref_mtime="$started_mtime" ;;
+        (*) if [ -z "$ref_mtime" ] || [ "$started_mtime" -gt "$ref_mtime" ]; then ref_mtime="$started_mtime"; fi ;;
     esac
 fi
+# Nothing to compare against (no file / no time / no .started) → pass
+[ -n "$ref_mtime" ] || exit 0
 
 now_epoch=$(date -u +%s)
 age=$((now_epoch - ref_mtime))
+# A recorded time later than now (clock trouble) counts as just written.
+[ "$age" -lt 0 ] && age=0
 
 if [ "$age" -lt "$CHECKPOINT_INTERVAL_SEC" ]; then
     # fresh: last save < N minutes ago. Let it idle and clear the nudge counter
@@ -187,7 +226,13 @@ fi
 echo $((nudge_count + 1)) > "$nudge_file" 2>/dev/null || true
 
 # exit 2: block this teammate's idle, feed the stderr straight to it, forcing /checkpoint first
-mins=$(( (now_epoch - wc_mtime) / 60 ))   # message reports time since the last SAVE (not since spawn)
 threshold_min=$((CHECKPOINT_INTERVAL_SEC / 60))
-echo "[checkpoint reminder] You (${teammate_name}) last saved to working-context.md ~${mins} minutes ago (threshold ${threshold_min} min). Before going idle, run /checkpoint NOW to persist your current working state, so an unexpected session loss (SSH drop / crash) doesn't lose your latest work. This is required by Rule 13. Once the checkpoint completes you may idle normally and will not be reminded again. If you are a temporary subagent (not a resident teammate), or you have no file-write tool, IGNORE this reminder, idle normally, and report the situation to whoever spawned you. Do not retry." >&2
+if [ -n "$last_save" ]; then
+    mins=$(( (now_epoch - last_save) / 60 ))   # time since the last checkpoint (not since spawn)
+    since="You (${teammate_name}) last ran /checkpoint ~${mins} minutes ago (threshold ${threshold_min} min)."
+else
+    since="You (${teammate_name}) have no recorded /checkpoint since this spawn (threshold ${threshold_min} min)."
+fi
+[ "$hint_script" -eq 1 ] && since="${since} Next time, write it with the begin/finish steps of /checkpoint."
+echo "[checkpoint reminder] ${since} Before going idle, run /checkpoint NOW to persist your current working state, so an unexpected session loss (SSH drop / crash) doesn't lose your latest work. This is required by Rule 13. Once the checkpoint completes you may idle normally and will not be reminded again. If you are a temporary subagent (not a resident teammate), or you have no file-write tool, IGNORE this reminder, idle normally, and report the situation to whoever spawned you. Do not retry." >&2
 exit 2

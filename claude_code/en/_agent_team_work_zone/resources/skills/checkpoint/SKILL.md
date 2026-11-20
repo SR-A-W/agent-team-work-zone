@@ -4,7 +4,7 @@ description: >
   Teammate persists current work state to its workstation's working-context.md: Part A
   current-state snapshot (overwrite) + Part B work journal (append; recent conversation and
   verbatim key exchanges), and appends completed.md as needed. Triggered automatically by the
-  TeammateIdle hook (working-context.md mtime gate + exit 2 reminder), or by explicit lead
+  TeammateIdle hook (gate on the time the checkpoint script records + exit 2 reminder), or by explicit lead
   request, or manually. **Not /compact** — does not destroy current context. Rule 13 mandates
   that teammates call this skill regularly.
 disable-model-invocation: false
@@ -18,6 +18,9 @@ working-context.md is now two parts: Part A = the 9-section current-state snapsh
 exchanges + last 3-4 turns). Any change to Part A's section names/numbers/semantics, AND
 the existence/read-shape of Part B, must be mirrored into resources/skills/reactivate-team/SKILL.md
 — it is the reader on the other side, guiding a fresh teammate to read both parts to recover.
+The fixed text of the nine Part A headings and of the Part A/B heading lines also lives in
+resources/scripts/atwz_checkpoint_write.sh (which writes and checks the file): change one,
+change the other.
 -->
 
 # Checkpoint — Externalize Working Context
@@ -26,7 +29,7 @@ the existence/read-shape of Part B, must be mirrored into resources/skills/react
 
 - **Never call `/compact`** or any command that modifies the current context window. This skill is **non-destructive** — it only reads from live context and writes to `working-context.md`. The current session's context must remain intact.
 - **working-context.md is two parts**: **Part A — Current-State Snapshot** (9 sections, **overwritten/regenerated every time**, correctable) + **Part B — Work Journal** (append-only, **one timestamped entry appended each time**, forming a continuous work history).
-- **You MUST read the existing `working-context.md` before writing** (the opposite of the old rule): Part B is appended, so you must read to the end of the existing journal to append after it; Part A is still regenerated from your current conversation state and fully overwritten. **Do not rewrite or delete Part B's historical entries** — correct via a new appended entry, or only overwrite the one entry if it's plainly wrong. **The sole exception**: when writing a new entry, demote the **previous** entry's "last 3-4 verbatim turns" to a summary (see Step 3B growth governance). First time writing the new format: wrap the existing 9 sections into Part A and start an empty Part B.
+- **The structure and the timestamp are written by a script, not by you**: `atwz_checkpoint_write.sh begin` creates two small drafts; you fill them; `atwz_checkpoint_write.sh finish` checks that nothing is missing and only then assembles the new `working-context.md`. You never edit `working-context.md` itself, and you do not need to read the whole old file. If `finish` finds a problem, the old file stays exactly as it was. **Do not rewrite or delete Part B's historical entries**; the one change to an old entry — demoting the previous entry's verbatim turns to a summary — is done by `finish` from the one sentence you write in the draft.
 - Write path: `_agent_team_work_zone/<team_name>/teammates/<self_name>/working-context.md`. Know your name from conversation context (it was in the spawn prompt; do not rely on environment variables).
   - Here `<team_name>` means the **workstation directory name** (of the form `architect_team`), **not** the `Agent` tool's `team_name` parameter (which CC ≥2.1.178 ignores). Under the new naming, your name is of the form `<slug>-<role>`, and the workstation directory = `${name%%-*}_team` (the slug before the first hyphen in your name, plus `_team`); if the spawn prompt still carries a team_name, it is merely redundant — derive from your name instead.
 
@@ -40,9 +43,13 @@ Before starting, confirm you are a teammate (not the lead):
 
 ## Flow
 
-### Step 0: First read the existing working-context.md
+### Step 0: Start the drafts
 
-**Before** analyzing and writing, Read the existing `working-context.md` (if present), locate the end of Part B's work journal, and note where the previous entry's "last 3-4 verbatim turns" are (this run will demote them to a summary). File missing, or only old-format 9 sections (no Part B) → treat as first write of the new format: this run wraps the 9 sections into Part A and starts an empty Part B.
+Run, with the ABSOLUTE path of your workstation (your spawn prompt gives it; never use a relative path — your working directory is not necessarily the project root):
+
+    bash <workstation>/../../../resources/scripts/atwz_checkpoint_write.sh begin <workstation> --trigger <task_completed|idle|manual|lead_request> --lang en
+
+It prints the paths of two drafts in `<workstation>/.checkpoint_draft/`: `part_a.md` (the nine Part A headings, each followed by `(to fill)`) and `journal_entry.md` (the subject, the four journal items, and one line for the summary of the previous entry's verbatim turns). You do not need to read the whole old `working-context.md`; only if you want last time's Part A for reference, read it from the top down to the `## Part B` line.
 
 ### Step 1: Silent analysis
 
@@ -68,85 +75,31 @@ If `_agent_team_work_zone/<team_name>/teammates/<self_name>/README.md` contains 
 
 If no such section, use the default structure.
 
-### Step 3A: Write / overwrite Part A — Current-State Snapshot
+### Step 3: Fill the two drafts
 
-Path: `_agent_team_work_zone/<team_name>/teammates/<self_name>/working-context.md`
+Read both drafts (each is a dozen lines) and replace every `(to fill)` with content — with Edit, or by rewriting the whole draft with Write. Keep the headings and the item labels exactly as they are; they are what `finish` checks. A section or item with genuinely nothing to say gets "None"; **do not fabricate content to fill**. What goes where is described below under "What each section holds".
 
-**Whole-file skeleton** (Part A overwritten, Part B appended):
+- **`part_a.md` — Part A, the current-state snapshot**: regenerated from your current conversation state every time, so it always reflects "the current state right now"; this is where a mistake from last time gets corrected. Keep the nine headings, their numbers and their order. Do not add a `## Part …` line; `finish` writes the Part A / Part B heading lines itself.
+- **`journal_entry.md` — one new Part B entry**: the subject line (one sentence), then the four items (**What happened / Recent conversation summary / Verbatim key exchanges / Last 3-4 turns (verbatim)**). An item may run over several lines (blockquotes, lists); keep each item starting with its label at the beginning of a line.
+- **Summary of the previous entry's verbatim turns** (the last line of `journal_entry.md`): verbatim text is kept only for the newest entry. Write one sentence that sums up the previous entry's "last 3-4 turns"; `finish` puts it in place of that verbatim text. If there is no previous entry, write "None".
 
-```markdown
-# Working Context — <your agent name>
-_Last updated: <ISO 8601 timestamp>_
+`finish` does two more things on its own: before replacing Part A it keeps the old Part A as one entry at the end of Part B, titled `[auto-preserved: Part A snapshot before overwrite]`, with the script's marker on the line below the title and the body indented two spaces (insurance against a bad overwrite); of the snapshots the script wrote earlier (those with the marker) only the most recent is kept, and hand-written or old-style ones are never touched. Your new entry goes at the end of the file; in a file whose Part B has the comment line saying to add new entries directly below it (newest-first order), the new entry goes right below that line, and "the previous entry" is the first one below it. If the previous entry's time is not the newest in the file, `finish` does not demote it and prints one line saying so.
 
-## Part A — Current-State Snapshot (overwritten, regenerated each time, correctable)
-_Checkpoint trigger: task_completed | idle | manual | lead_request_
+If there is genuinely no new conversation / progress this time (rare), write a minimal journal entry noting "no substantive progress".
 
-### 1. Current Objective
-One sentence describing what you're trying to accomplish right now. Between tasks write "awaiting next assignment".
+> **About the auto-reminder's brake (nothing to do manually)**: `finish` writes the time of
+> this checkpoint into a line near the top of `working-context.md`. The check in
+> `teammate_idle_checkpoint.sh` reads exactly that line — after `finish` it sees a fresh
+> checkpoint and won't remind you on the next idle. Writing `working-context.md` any other
+> way does not count. (The pre-v0.2.3 `.checkpoint_pending` flag mechanism is retired.)
 
-### 2. Active Task
-- Task ID and subject (from team's shared task list or roundtable)
-- Acceptance criteria as you understand them
-- Your current step within the task
+### Step 3b: Run finish
 
-### 3. Completed Since Last Checkpoint
-For each completed unit:
-- What was done (one line)
-- Files touched (full paths)
-- Key decision (one line, only if non-obvious)
+    bash <workstation>/../../../resources/scripts/atwz_checkpoint_write.sh finish <workstation>
 
-### 4. In-Flight Work
-Anything started but not finished. For each:
-- What was begun
-- Why not finished (blocked / paused / mid-implementation)
-- The exact next action for the successor spawn of you
-
-### 5. Decisions and Rationale
-Architectural or non-obvious decisions made this session. One line each:
-- Decision: ... | Reason: ... | Alternatives considered: ...
-
-### 6. Open Questions and Blockers
-Things you don't know but need to, or things blocking progress.
-
-### 7. Commitments to Others
-See `commitments.md` — it is the authoritative list of your promises to the lead or peer teammates, which the next spawn of you **must honor**. Here, list only the entries added or whose status changed since the last checkpoint (copy their lines from `commitments.md`); if none, write "None".
-
-### 8. Critical File References
-Files the next spawn of you **must** read to understand current state. List paths only:
-- path/to/file.ext
-- ...
-
-### 9. Cross-Session Notes
-Things that don't fit any prior section but future you must know. **Use sparingly.**
-
-## Part B — Work Journal (append-only, forms a work history)
-<!-- Each checkpoint appends one entry at the end; historical entries are not deleted/edited except "verbatim demotion". -->
-
-### <ISO 8601 timestamp> — <one-line subject>
-- **What happened**: what was done in this time window (distilled, with full file paths)
-- **Recent conversation summary**: key exchanges with lead / peers / user (who said what, what was agreed)
-- **Verbatim key exchanges**: at important decisions / instructions / requirements, quote the exact wording (use `>` blockquotes)
-- **Last 3-4 turns (verbatim)**: paste the last 3 (or 4) turns of lead↔you and user↔you dialogue verbatim at the end of this entry
-```
-
-**Snapshot Part A before overwriting (guard against an irreversible mis-fire)**: **before** you overwrite Part A wholesale, first copy the **current** Part A verbatim into a new Part B entry titled like `### <ISO 8601 timestamp> — [auto-preserved prior Part A snapshot before overwrite]`, then overwrite Part A. This turns one bad overwrite from "unrecoverable" into "recoverable from Part B" (Part B is append-only — which is exactly why it survives accidents while an overwritten Part A does not). **Growth governance**: these auto-preserved snapshots are the **first** things to compact out of Part B — they are only insurance against a bad overwrite, and may be dropped once the next legitimate Part A is confirmed good.
-
-**Part A rule**: the 9-section structure / numbering / semantics are **fixed and unchanging**, **fully overwritten/regenerated each time** — it always reflects "the current state right now". A section with no content gets "None".
-
-### Step 3B: Append Part B — one work-journal entry
-
-**Append one** new timestamped entry at the end of Part B, following the template's 4 bullets (**What happened / Recent conversation summary / Verbatim key exchanges / Last 3-4 verbatim turns**).
-
-**Growth governance (important)**: verbatim text is kept only for the **newest** entry. When writing this entry, **demote the previous entry's** "last 3-4 verbatim turns" to a summary (delete the verbatim, keep a one-line takeaway) — this is the only permitted edit to a historical entry. This keeps the verbatim volume constant at the last 3-4 turns and the journal linearly bounded; very old entries may be further compressed if needed (optional).
-
-If there is genuinely no new conversation / progress this time (rare), you may append a minimal entry noting "no substantive progress", or refresh only Part A and skip Part B.
-
-> **About the auto-reminder's brake (nothing to do manually)**: this checkpoint writes
-> `working-context.md`, refreshing its mtime. The gate in `teammate_idle_checkpoint.sh`
-> reads exactly that mtime — after you save, it sees the file as fresh and won't remind
-> you on the next idle. So you do **not** need to clear any flag; writing the file
-> automatically stops the reminders. (The pre-v0.2.3 `.checkpoint_pending` flag mechanism
-> is retired.)
+- Output of one or more `failed: <what>` lines (exit 1; one line per problem): the old file is untouched and the drafts are kept as they are. Fix the drafts as the lines say and run `finish` again directly (do not run begin again: it would empty the drafts), until it prints `written …`.
+- Output ends with `written <path> sections=9 journal=yes|no`: done. A line before it starting with `checkpoint git:` comes from the git save: if the project has not enabled checkpoint git saving there is no such line; otherwise it is `saved …` or `skipped: <reason>`. Never retry it, never "fix" a skip, never run other git commands as part of /checkpoint. To recover a saved copy later: `atwz_checkpoint_git.sh list <workstation>` / `restore <workstation> [file…]`.
+- A line `note: previous verbatim tail not found; left as is` or `note: previous entry is not the newest; not demoted` is harmless: the previous entry was not demoted, and everything else was written.
 
 ### Step 4: Also append to `completed.md` (only when trigger is task_completed)
 
@@ -174,26 +127,38 @@ If this checkpoint is because you **just completed a task** (trigger=`task_compl
 - **Kept open**: when the lead rules "keep open", write `kept <date> by lead` into the brackets (replace an earlier "kept" date); the 14 days then count from that date.
 - Commitments written in an older free-form style: rewrite them in this format the next time you checkpoint. Keep the original date if the text has one; if it has none, write `undated`.
 
-### Step 5: Git save (only if the project enabled it)
-
-Run, with the ABSOLUTE path of the workstation you just wrote:
-
-    bash <workstation>/../../../resources/scripts/atwz_checkpoint_git.sh save <workstation>
-
-(`<workstation>` = the absolute directory containing the working-context.md you just wrote — your spawn prompt gives it as an absolute path; never use a relative one, because your working directory is not necessarily the project root.) The script decides everything itself:
-if the project has not enabled checkpoint git saving, it prints nothing; otherwise it prints exactly one line (`saved …` or `skipped: <reason>`).
-It always exits 0 — never retry it, never "fix" a skip, never run other git commands as part of /checkpoint. Copy its line, if any,
-into the confirmation below. To recover a saved copy later: `atwz_checkpoint_git.sh list <workstation>` / `restore <workstation> [file…]`.
-
-### Step 6: Confirm
+### Step 5: Confirm
 
 Output **one line** confirmation to lead/user (**name who wrote it + the path**, so whoever spawned you can spot an out-of-bounds write at a glance):
 
 ```
-Checkpoint written by <self_name> to <path>. Trigger: <task_completed|idle|manual|lead_request>.[ <script line, if any>]
+Checkpoint written by <self_name> to <path>. Trigger: <task_completed|idle|manual|lead_request>.[ <the "checkpoint git:" line from finish, if any>]
 ```
 
+When the lead or another teammate asked you to checkpoint, send this line to it with SendMessage (plain output does not reach it; see work rule 2).
+
 **Do not** read the snapshot content back to the user — they can read the file themselves.
+
+## What each section holds
+
+Part A (`part_a.md`):
+
+- **1. Current Objective** — one sentence describing what you're trying to accomplish right now. Between tasks write "awaiting next assignment".
+- **2. Active Task** — task ID and subject (from the team's shared task list or roundtable); acceptance criteria as you understand them; your current step within the task.
+- **3. Completed Since Last Checkpoint** — for each completed unit: what was done (one line); files touched (full paths); key decision (one line, only if non-obvious).
+- **4. In-Flight Work** — anything started but not finished. For each: what was begun; why not finished (blocked / paused / mid-implementation); the exact next action for the successor spawn of you.
+- **5. Decisions and Rationale** — architectural or non-obvious decisions made this session, one line each: `Decision: ... | Reason: ... | Alternatives considered: ...`
+- **6. Open Questions and Blockers** — things you don't know but need to, or things blocking progress.
+- **7. Commitments to Others** — see `commitments.md`: it is the authoritative list of your promises to the lead or peer teammates, which the next spawn of you **must honor**. Here, list only the entries added or whose status changed since the last checkpoint (copy their lines from `commitments.md`); if none, write "None".
+- **8. Critical File References** — files the next spawn of you **must** read to understand current state. Paths only.
+- **9. Cross-Session Notes** — things that don't fit any prior section but future you must know. **Use sparingly.**
+
+Part B entry (`journal_entry.md`):
+
+- **What happened** — what was done in this time window (distilled, with full file paths).
+- **Recent conversation summary** — key exchanges with lead / peers / user (who said what, what was agreed).
+- **Verbatim key exchanges** — at important decisions / instructions / requirements, quote the exact wording (use `>` blockquotes).
+- **Last 3-4 turns (verbatim)** — the last 3 (or 4) turns of lead↔you and user↔you dialogue, verbatim.
 
 ## What each part should / should not include
 
@@ -233,4 +198,4 @@ Always emphasize API contract changes in section 5.
 Pay special attention to database migration state in section 4.
 ```
 
-With such a README, **elevate** those dimensions when generating a checkpoint — but **do not change** Part A's 9-section structure or order, nor Part B's append rules.
+With such a README, **elevate** those dimensions when filling the drafts — but **do not change** Part A's 9-section structure or order, nor the journal entry's items.

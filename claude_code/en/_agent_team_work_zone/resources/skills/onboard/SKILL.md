@@ -7,7 +7,7 @@ description: >
   For first-time use, /quickstart is recommended: it creates the lead workstation and the team in one go.
 argument-hint: "<task/role description>"
 disable-model-invocation: true
-allowed-tools: Read Write Edit Glob Bash
+allowed-tools: Read Write Edit Glob Bash TaskStop
 ---
 
 # Agent Onboarding Flow (supports both flat workstation and team lead modes)
@@ -182,7 +182,7 @@ Which model the teammates use and how many there can be depends on the user's su
 
    ```
    I see your plan is Max 5x. Which plan do you want?
-     1. Default: teammates on sonnet, at most 4 teammates; for this session of yours (the team lead) I suggest opus with medium effort (teammates spawned or re-spawned afterwards use the same effort level).
+     1. Default: teammates on sonnet, a suggested maximum of 4 teammates; for this session of yours (the team lead) I suggest opus with medium effort (teammates spawned or re-spawned afterwards use the same effort level).
      2. Conservative, uses less: teammates on haiku; you on sonnet with low effort.
      3. My own.
    ```
@@ -194,10 +194,10 @@ Which model the teammates use and how many there can be depends on the user's su
    `api` and `unknown` have no conservative plan; ask this way:
 
    ```
-   <api: You are logged in with a pay-as-you-go method | unknown: I could not tell your subscription tier>. I suggest the teammates use the sonnet model by default, with at most 5 teammates. Use this, or choose your own? (default / my own)
+   <api: You are logged in with a pay-as-you-go method | unknown: I could not tell your subscription tier>. I suggest the teammates use the sonnet model by default, with a suggested maximum of 5 teammates (a suggestion, not a limit; if you later add more, I will remind you once and go ahead). Use this, or choose your own? (default / my own)
    ```
 
-   - "My own": also ask for the teammate model (`haiku` / `sonnet` / `opus`) and the team size limit; keep the default plan's suggestions for the lead. If the user wants every teammate on `fable`, explain: a teammate session on Fable may need pay-as-you-go usage, which shows a consent prompt; with no answer in 5 minutes the turn is dropped and the teammate is stuck, so `fable` is not used as a default; it can be named for a single teammate when spawning it.
+   - "My own": also ask for the teammate model (`haiku` / `sonnet` / `opus`) and the suggested team size; keep the default plan's suggestions for the lead. If the user wants every teammate on `fable`, explain: a teammate session on Fable may need pay-as-you-go usage, which shows a consent prompt; with no answer in 5 minutes the turn is dropped and the teammate is stuck, so `fable` is not used as a default; it can be named for a single teammate when spawning it.
    - The user does not choose or says "whatever" → use the default plan.
 4. Write the result to `_agent_team_work_zone/<english_name>_team/model_policy.json` (fields in `docs/model_policy_schema.md`) with a validated write; never hand-edit the JSON (if any step fails, the temporary file is removed):
 
@@ -266,7 +266,7 @@ After all steps complete, report to the user:
 - Current total project team member count; of which how many are flat / team
 - **If team lead**: remind the user that the next step is to describe the task in natural language, and the lead will proactively suggest invoking `/spawn-team`
 - **If team lead**, also cover the models (two lines at most):
-  1. One sentence on the teammate model: "Teammates use <model> by default, with at most <n> teammates; to change it, just tell me."
+  1. One sentence on the teammate model: "Teammates use <model> by default, with a suggested maximum of <n> teammates; to change it, just tell me."
   2. The suggestion to the lead: run `bash _agent_team_work_zone/resources/scripts/atwz_detect_tier.sh --model "<current model>" --plan <default or conservative>` once more (`conservative` when the user chose the conservative plan, `default` otherwise) and write its `lead_advice` unchanged; when it is empty, leave it out. Do not reword it or build your own.
 
 ## Quick mode (used only by /quickstart)
@@ -309,8 +309,8 @@ When the user says "switch <member name> to <model>" (for example opus), treat t
 
 Teammates do not use `fable` by default: a teammate session on Fable may need pay-as-you-go usage, which shows a consent prompt; with no answer in 5 minutes the turn is dropped and the teammate is stuck. When the user names `fable` for one teammate, do it, but mention this risk first; never write `fable` as the teammate model in `model_policy.json`.
 
-1. Ask that teammate to run /checkpoint and wait for its confirmation.
-2. Send it a shutdown request with SendMessage (`{"type": "shutdown_request"}`) and wait for it to approve. Its status in the registry stays `active`; do not change it to `benched`.
+1. Ask that teammate to run /checkpoint and wait for its confirmation; tell it that it does not need to send a structured shutdown reply, because you will end its session from your side.
+2. After its confirmation, end its session with TaskStop (`task_id` set to its name), as in `/bench-teammate` Step 3, including its fallback. After stopping it, send it no more messages (a message restarts it with its old conversation); go straight on to step 3. Its status in the registry stays `active`; do not change it to `benched`.
 3. Change its `model` in the registry to the target model (validated atomic write):
    ```bash
    name="<member name>"

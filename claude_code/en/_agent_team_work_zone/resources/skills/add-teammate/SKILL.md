@@ -48,6 +48,7 @@ Consult:
 - **Plan-mode gating**: <YES / NO>
 - **Scope**: <concrete files/directories it can touch>
 - **Forbidden**: <can't touch>
+- **Boundary**: write files only inside the project root (work rule 7)
 - **Deliverables**: <what it produces>
 - **Collaboration with existing team**: <who assigns it work, who receives its output>
 
@@ -124,6 +125,7 @@ date -u +%Y-%m-%dT%H:%M:%SZ > <project_root>/_agent_team_work_zone/<SELF>_team/t
 (Lets the lead tell "never started" from "busy". Write it only here, once per spawn. If the write
 fails, carry on, but end the Ready receipt with " .started write FAILED: <error>".)
 Role definition: <reference or filled content>
+Boundary: write files only inside <project_root>; temporary files at most in /tmp or the temporary directory Claude Code gives this session. To write outside the project, or to read a file outside the project that the user did not name, ask the lead first.
 Task: <details>
 Plan-mode gating: <YES/NO + approval criteria>
 
@@ -191,4 +193,4 @@ Next: send spawn prompt to Claude Code agent-team mechanism
 - **Do not reassemble the whole team**: only add one person; keep existing team intact
 - **Inherit team conventions**: the new teammate's spawn prompt must clearly specify writing output to `<SELF>_team/roundtable/`
 - **Amendment is not a new recipe**: use append rather than new file to keep team evolution history clear
-- **Keep under 5 members**: if adding pushes past 5, first warn the user and ask whether truly needed (or whether a redundant member should be removed)
+- **5 is a recommendation, not a limit**: if adding pushes the team past 5, remind the user once that more teammates mean higher coordination cost and usage. If the user has clearly asked to add someone, add them; do not require anyone else to be taken offline first, and do not say a limit has been reached. The subscription-based team size suggestion (the `max_members` paragraph above) still applies as before

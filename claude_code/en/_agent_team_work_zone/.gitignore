@@ -5,6 +5,10 @@
 # Teammate "started" marker: written by step 0 of every spawn/reactivate prompt; runtime state, not committed.
 *_team/teammates/*/.started
 
+# /checkpoint drafts (created by begin, removed by finish), and the temp file finish uses to replace working-context.md.
+*_team/teammates/*/.checkpoint_draft/
+*_team/teammates/*/.working-context.md.??????
+
 # Other runtime-only files: hook logs, the idle hook's counter, the registry backup that is
 # rewritten on every write (git already keeps the history), and temp files that an
 # interrupted write can leave behind. Rules backups (*.rules.bak.*, *.teammate_rules.bak.*)
@@ -18,14 +22,18 @@
 *_team/.remote_collab_state
 */.remote_collab_state
 *_team/teammates/*/remote_seen
-*_team/teammates/*/digests/
+*_team/teammates/*-remotewatch/digests/
 *_team/teammates/*/loop_job
 *_team/.remote_seen
 */.remote_seen
 *_team/.remote_collab_watch.pid
 */.remote_collab_watch.pid
-*_team/digests/
-*/digests/
+*/remote_collab_digests/
+# Temp files left by an interrupted write of the script (<file>.tmp.<process id>).
+*/.remote_collab_state.tmp.*
+*_team/teammates/*-remotewatch/working-context.md.tmp.*
+*_team/teammates/*-remotewatch/loop_job.tmp.*
+*/.remote_collab_watch.pid.tmp.*
 */.rc.??????
 **/.README.md.??????
 # Temp files from an interrupted rewrite of VERSION or settings.conf.

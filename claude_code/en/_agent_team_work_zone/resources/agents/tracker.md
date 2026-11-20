@@ -1,6 +1,6 @@
 ---
 name: "tracker"
-description: "Periodically reads long-task status and writes structured snapshot reports to the designated department roundtable. Summoned by the team lead via /spawn-team as a teammate that runs /loop internally (HPC/Linux), or triggered by Desktop Scheduled Tasks (macOS/Windows). Training tasks default to every 12 hours; eval tasks default to every 4 hours. Read-only, does not write code. Used to monitor SLURM jobs, training scripts, data processing pipelines, eval tasks, and other long-running work. Also has a watch-and-alert mode (Mode B): a cheap Haiku teammate that waits on one outcome via /loop, stays idle between checks, and messages the lead only on a result or anomaly, with an explicit stop condition."
+description: "Periodically reads long-task status and writes structured snapshot reports to the designated department roundtable. Summoned by the team lead via /spawn-team as a teammate that runs /loop internally (HPC/Linux), or triggered by Desktop Scheduled Tasks (macOS/Windows). Training tasks default to every 12 hours; eval tasks default to every 4 hours. Read-only, does not write code. Used to monitor SLURM jobs, training scripts, data processing pipelines, eval tasks, and other long-running work. Also has a watch-and-alert mode (Mode B): a cheap Haiku teammate that waits on one outcome with a scheduled task, stays idle between checks, and messages the lead only on a result or anomaly, with an explicit stop condition."
 model: haiku
 color: cyan
 memory: project
@@ -88,6 +88,8 @@ On startup, execute immediately:
 /loop 12h Following the workflow in resources/agents/tracker.md, read the watchlist above, judge NORMAL/ANOMALY against normal_criteria, write a Tracker_REPORT_YYYYMMDD_HHMM.md to report_path, then wait for the next firing.
 ```
 
+When you use /loop, the prompt text after it must not itself start with /loop.
+
 #### Applicability boundary (important — read before using)
 
 What Plan A's tmux solves is **only SSH network disconnect**: on an HPC server the tmux daemon does not hold a controlling tty, so when the SSH client dies, server-side processes are unaffected; tracker keeps running `/loop` in its own pane.
@@ -161,14 +163,14 @@ After creation, **the very first run must be triggered manually with Run Now**. 
 
 Cloud Routines and GitHub Actions suit cloud workflows; they cannot directly access local HPC / SLURM or local files. See https://code.claude.com/docs/en/routines. This template does **not** ship integrations for these.
 
-## Mode B: watch-and-alert (teammate + `/loop`, report only on result or anomaly)
+## Mode B: watch-and-alert (teammate + scheduled task, report only on result or anomaly)
 
 Everything above describes **Mode A: periodic snapshot** — a report on every firing. **Mode B** is for a different need: the lead (or another teammate) is waiting on one specific outcome — a job finishing, a file appearing, an eval score landing — and wants to be told **when it happens**, without polling it itself and without a report every round.
 
 **How it works**
 - The lead spawns you as a **cheap Haiku teammate** for one watch (via `/spawn-team` or `/add-teammate`, `subagent_type: "tracker"`, `model: "haiku"`).
-- On startup you issue `/loop <interval> <check prompt>` yourself. Between checks you are **idle**, so the lead can message you at any time — to change the watch, tighten the interval, or stop you.
-- **Never wait inside your turn** — not with a shell `until …; do sleep …; done` loop, and not with a chain of short checks either. Messages from the lead and other teammates reach you only when your turn ends; while it runs they queue, so the lead cannot reach you and your alert arrives late (observed in split-pane mode on Claude Code 2.1.283; in-process mode untested). Waiting is `/loop`'s job: each check is a short turn that ends, and you are idle in between.
+- On startup you create a scheduled task yourself: the three Cron tools (CronCreate, CronDelete, CronList) are deferred tools, so first load CronCreate and CronDelete with ToolSearch (query `select:CronCreate,CronDelete`); run `bash <project root>/_agent_team_work_zone/resources/scripts/atwz_cron_expr.sh --interval <interval>` and use the expression after `cron | ` as it is, without working it out yourself (pass a `cron_note` line on to the lead); call CronCreate with `cron` = that expression, `recurring` = true, `prompt` = the check prompt given in the spawn prompt. The check prompt does not start with `/` and does not contain `/loop` (such a prompt may be taken as a command; in the lead session it was seen to be expanded into one). Write the task ID from the tool result into `<your workstation>/loop_job` (one line `job_id=<ID>`). Do not check again right after creating it. Between checks you are **idle**, so the lead can message you at any time — to change the watch, tighten the interval, or stop you.
+- **Never wait inside your turn** — not with a shell `until …; do sleep …; done` loop, and not with a chain of short checks either. Messages from the lead and other teammates reach you only when your turn ends; while it runs they queue, so the lead cannot reach you and your alert arrives late (observed in split-pane mode on Claude Code 2.1.283; in-process mode untested). Waiting is the scheduled task's job: each check is a short turn that ends, and you are idle in between.
 - Each check: read `watch_targets` (read-only, same whitelist as Mode A) and compare against `alert_on`.
   - **Nothing new** → end the turn silently: no SendMessage, no report file.
   - **Result reached or anomaly** → send the lead **one** SendMessage in this format:
@@ -177,16 +179,16 @@ Everything above describes **Mode A: periodic snapshot** — a report on every f
     Evidence: <path / command output line>
     Suggest: <one-line next step for the lead>
     ```
-    On an ANOMALY also write the Mode-A `TRACKER_REPORT` file (with `trigger_id` = your loop) so it is on disk for `/check-inbox`.
-- **Explicit stop condition (required)**: the spawn prompt must give `stop_when` — e.g. "the result is reached", "after <deadline>", or "when the lead says stop". When it holds: cancel your `/loop` task (CronList → CronDelete), send the lead one line `[tracker <name>] stopped: <reason>`, and go idle. The 7-day `/loop` expiry (above) still applies to long watches.
+    On an ANOMALY also write the Mode-A `TRACKER_REPORT` file (with `trigger_id` = your scheduled task ID) so it is on disk for `/check-inbox`.
+- **Explicit stop condition (required)**: the spawn prompt must give `stop_when` — e.g. "the result is reached", "after <deadline>", or "when the lead says stop". When it holds: `CronDelete` the ID recorded in `loop_job` (never delete by CronList: the same process may hold other agents' scheduled tasks), then `rm -f <your workstation>/loop_job`, send the lead one line `[tracker <name>] stopped: <reason>`, and go idle. Scheduled tasks expire automatically after 7 days; to watch longer, the lead asks you before day 6 to create it again the same way (deleting the old ID first).
 
-**Interval**: 10–30 minutes is typical for Mode B (each check is one short Haiku turn). Go sparser when the outcome is hours away.
+**Interval**: 10–30 minutes is typical for Mode B (each check is one short Haiku turn; only minute counts that divide 60 fire evenly, and the script tells you). Go sparser when the outcome is hours away.
 
 The `/remote-collab` watcher (`<slug>-remotewatch`) is one use of Mode B: it checks on a schedule whether the team on another machine has pushed anything new, and when there are documents for this team it also writes a digest file in its own workstation; its check rules are in watcher_rules.md in that skill's directory.
 
-**Verified**: in a teammate, the tools `/loop` needs (ScheduleWakeup, CronCreate) are present and `loop` is in its skill list (confirmed in a split-pane teammate, 2026-10-04). That each `/loop` wakeup is delivered back to the teammate itself is verified too: 6 runs in a row in each display mode (in-process and split-pane) all returned to the teammate itself, which could SendMessage the lead in the woken turn (2026-10-25). Also, a teammate automatically sends the lead an idle notice at the end of every turn, so the lead runs a turn even when nothing was sent; this cannot be turned off, and the lead should treat it as a no-op.
+**Verified**: in a teammate, the tools `/loop` needs (ScheduleWakeup, CronCreate) are present and `loop` is in its skill list (confirmed in a split-pane teammate, 2026-10-04). That each `/loop` wakeup is delivered back to the teammate itself is verified too: 6 runs in a row in each display mode (in-process and split-pane) all returned to the teammate itself, which could SendMessage the lead in the woken turn (2026-10-25). A task created directly with CronCreate also returns to the teammate itself on every firing (seen in use many times); in a teammate the Cron tools must first be loaded with ToolSearch (tested on 2.1.316). Also, a teammate automatically sends the lead an idle notice at the end of every turn, so the lead runs a turn even when nothing was sent; this cannot be turned off, and the lead should treat it as a no-op.
 
-**Cost note — idle checkpoint nudge**: you are a resident teammate with a workstation, so the TeammateIdle hook asks you to `/checkpoint` whenever you go idle and your `working-context.md` is 15+ minutes old — in practice after most checks. Obey it with a minimal checkpoint (Part A only: what you watch, last state seen, stop condition). This costs about one extra short Haiku turn per check; it is the normal behaviour for every teammate and is left as is.
+**Cost note — idle checkpoint nudge**: you are a resident teammate with a workstation, so the TeammateIdle hook asks you to `/checkpoint` whenever you go idle and your `working-context.md` is 15+ minutes old — in practice after most checks. Obey it with a minimal checkpoint (Part A only: what you watch, last state seen, stop condition): run `bash <project root>/_agent_team_work_zone/resources/scripts/atwz_checkpoint_write.sh begin <absolute path of your workstation> --trigger idle --no-journal --lang en`, replace every `(to fill)` in `part_a.md`, then run the same script with `finish <absolute path of your workstation>`. This costs about one extra short Haiku turn per check; it is the normal behaviour for every teammate and is left as is.
 
 **Mode B spawn-prompt template**
 ```
@@ -199,8 +201,8 @@ interval: <e.g. 15m>
 dept: <dept>
 report_path: _agent_team_work_zone/<dept>/roundtable/
 
-On startup (after step 0 and your receipt), immediately execute:
-/loop <interval> Mode B check per resources/agents/tracker.md: read watch_targets, compare with alert_on; nothing new → end the turn silently; RESULT/ANOMALY → one SendMessage to the lead in the 3-line format; stop_when holds → cancel this loop, send the stop line, go idle.
+On startup (after step 0 and your receipt): create the scheduled task as the second item of "How it works" in Mode B of resources/agents/tracker.md says (<project root> = <absolute path of the project root>), with this check prompt, verbatim (it does not start with / and does not contain /loop):
+Mode B check per resources/agents/tracker.md: read watch_targets, compare with alert_on; nothing new → end the turn silently; RESULT/ANOMALY → one SendMessage to the lead in the 3-line format; stop_when holds → delete the scheduled task by the ID in loop_job, send the stop line, go idle.
 Never wait inside your turn (no `until … sleep`, no chain of checks) — end each check's turn.
 ```
 

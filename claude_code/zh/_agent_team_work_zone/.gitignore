@@ -5,6 +5,10 @@
 # teammate 的"已启动"标记：每个 spawn/reactivate prompt 第 0 步写入；属运行时状态，不入仓库。
 *_team/teammates/*/.started
 
+# /checkpoint 的草稿目录（begin 建、finish 删），以及 finish 替换 working-context.md 时的临时文件。
+*_team/teammates/*/.checkpoint_draft/
+*_team/teammates/*/.working-context.md.??????
+
 # 其他运行期文件：hook 日志、idle hook 的计数器、每次写入都会重写的注册表备份（git 已保留历史），
 # 以及写入中断时可能留下的临时文件。守则备份（*.rules.bak.*、*.teammate_rules.bak.*）
 # 保持纳入管理：其中可能有用户内容。
@@ -17,14 +21,18 @@
 *_team/.remote_collab_state
 */.remote_collab_state
 *_team/teammates/*/remote_seen
-*_team/teammates/*/digests/
+*_team/teammates/*-remotewatch/digests/
 *_team/teammates/*/loop_job
 *_team/.remote_seen
 */.remote_seen
 *_team/.remote_collab_watch.pid
 */.remote_collab_watch.pid
-*_team/digests/
-*/digests/
+*/remote_collab_digests/
+# 脚本写入被中断时留下的临时文件（<文件>.tmp.<进程号>）。
+*/.remote_collab_state.tmp.*
+*_team/teammates/*-remotewatch/working-context.md.tmp.*
+*_team/teammates/*-remotewatch/loop_job.tmp.*
+*/.remote_collab_watch.pid.tmp.*
 */.rc.??????
 **/.README.md.??????
 # 改写 VERSION 或 settings.conf 时被中断而留下的临时文件。

@@ -249,7 +249,7 @@ All of these go into the unfinished marker and the team recipe (resuming uses th
 - At least two members, at most the policy's team size limit (on Pro that means exactly 2).
 - Every teammate's model comes from the policy (Step C2); never `fable`. No effort level is passed at spawn (it has no effect on teammates; they follow the lead).
 - Plan-mode approval is always off (`plan_mode_gating: false`).
-- Scope: `planner` and `reviewer` only read project files and only write this team's `roundtable/`; the hands-on members may change project files. Nobody touches other workstations under `_agent_team_work_zone/`, `.claude/` or `.git/`.
+- Scope: `planner` and `reviewer` only read project files and only write this team's `roundtable/`; the hands-on members may change project files. Nobody touches other workstations under `_agent_team_work_zone/`, `.claude/` or `.git/`. Everyone writes files only inside the project root; temporary files at most in `/tmp` or the temporary directory Claude Code gives this session.
 - Teammate names are `<slug>-<role>`, with the role word chosen from: `coder`, `planner`, `setup`, `writer`, `reviewer`, `runner`, `reporter`.
 - Two members with the same role are `coder` and `coderb`. Do not use a hyphen plus a number, so the name cannot be confused with the suffix the system adds automatically.
 
@@ -375,13 +375,13 @@ After /spawn-team has spawned the teammates, come back to E3 of this skill; do n
 4. Deadline not yet reached → start the next timer.
 
 **A respawn comes back with a suffixed name** (for example, you asked for `myproj-coder` and the returned name is `myproj-coder-2`):
-1. Immediately send the suffixed copy a shutdown request: SendMessage with message `{"type": "shutdown_request", "reason": "You were spawned by mistake. Do not write any files; approve the shutdown."}`. The request is delivered only when the copy's turn ends; by then it has most likely finished the startup steps using the original's paths and sent a receipt under the suffixed name. Those writes have the same content and do no harm; its receipt is ignored by the rule above.
+1. Immediately end the suffixed copy with TaskStop (`task_id` set to the suffixed name; if TaskStop is a deferred tool, load it with ToolSearch first, query `select:TaskStop`). Before it is stopped it has most likely finished the startup steps using the original's paths and sent a receipt under the suffixed name. Those writes have the same content and do no harm; its receipt is ignored by the rule above. After stopping it, send no message at all to the suffixed name (that would restart it). TaskStop reports an error → fall back to the structured shutdown request, written as in the fallback of `/bench-teammate` Step 3.
 2. Choose a new role name: add a letter to the role word, `coder` → `coderb` → `coderc`, skipping names already taken.
 3. **First** create the new name's workstation skeleton (/spawn-team 6b) and add the new name's registry entry (6c's validated write), **then** spawn with the new name. Every path and name in the spawn prompt uses the new name.
 4. Move the original name's registry entry to `offboarded_teammates`, noting "failed to start; replaced by <new name>"; leave the original name's workstation directory as it is.
 5. Add one sentence at the end of the team recipe.
 6. This spawn under the new name counts as one respawn for that role.
-7. If the copy has not approved the shutdown by the deadline → note it; the closing message lists it.
+7. If the copy could not be stopped (neither TaskStop nor the fallback worked) → note it; the closing message lists it.
 
 **Teammates without a receipt at the deadline**:
 - In the registry set their `status` to `failed_to_reactivate` (with 6c's validated write).

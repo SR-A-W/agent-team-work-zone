@@ -231,7 +231,7 @@ npx agent-team-work-zone@latest upgrade
 - 只更新框架自身的文件，并刷新 `.claude/` 里的 skills 和 hooks。agent 的工作内容不受影响：它们的 checkpoint、工作日志和待办，meeting room 里的文档，团队登记表和 `settings.conf` 都保持原样。（框架在每个 agent 的 README 里维护的那段守则会更新。）
 - 升级到新的大版本时会要求你确认。没有终端时加 `--yes`（用 `upgrade.sh` 时设置 `ATWZ_ASSUME_YES=1`）。
 - 升级不会再问安装时的那些问题：成员显示方式和 Auto 权限模式保持现有设置，也不会追加可选的 `CLAUDE.md` 段落。
-- **每次升级之后，都要重启 Claude Code 会话，并对每个正在运行的团队执行 `/reactivate-team`。** 已经在运行的会话和成员，可能仍在用启动时加载的旧版 skill：我们实际遇到过，升级之后正在运行的成员仍照旧版 `/checkpoint` 的步骤执行，直到重新启动才改过来。
+- **每次升级之后都要重启：重启之前先让 lead 运行 `/prepare-restart`；重启之后对每个正在运行的团队执行 `/reactivate-team`。** 已经在运行的会话和成员，可能仍在用启动时加载的旧版 skill：我们实际遇到过，升级之后正在运行的成员仍照旧版 `/checkpoint` 的步骤执行，直到重新启动才改过来。
 
 在你的项目里启动 Claude Code 会话时，如果已有更新的版本发布，会显示一条简短提示，附带上面的命令。版本查询在后台进行，每天最多一次，不会拖慢会话启动。查到新版本后，从下一次会话启动起开始提示，之后每次启动都会提示，直到你升级。查询失败时沿用上次查到的版本；如果从未查询成功过，就什么也不显示。要关闭这条提示：设置 `ATWZ_UPDATE_CHECK=0`，或创建文件 `_agent_team_work_zone/.no_update_check`（把它提交进仓库，就对项目里所有人关闭）。
 
@@ -255,6 +255,7 @@ bash _agent_team_work_zone/resources/scripts/bootstrap.sh --reconfigure   # 从�
 | Skill | 用途 |
 |---|---|
 | `/reactivate-team` | 在 resume 后从检查点恢复整个团队 |
+| `/prepare-restart` | 重启、升级或关机之前：让每个在线成员 checkpoint，逐个核对文件，全部通过才说可以重启 |
 | `/check-inbox` | 处理发给该 agent 的 meeting room / roundtable 消息 |
 | `/quickstart` | 一条命令组建第一支团队：看项目、定阵容、派生成员，并提议第一个小任务（第一次使用推荐） |
 | `/onboard` | 为新 agent 创建扁平工位或 team lead 工位，自己定角色（熟悉以后用） |
@@ -271,7 +272,7 @@ bash _agent_team_work_zone/resources/scripts/bootstrap.sh --reconfigure   # 从�
 | `/spawn-team` | 结构化 6 阶段流程组建 teammate 群组 |
 | `/add-teammate` | 给现有 team 添加新 teammate |
 | `/remove-teammate` | 用交接和归档纪律退役一个 teammate |
-| `/bench-teammate` | 把某 teammate 临时下线以腾出在线名额，日后可唤回 |
+| `/bench-teammate` | 把某 teammate 临时下线：重启后 `/reactivate-team` 不唤醒它，档案全部保留；日后可按名字唤回 |
 
 ---
 

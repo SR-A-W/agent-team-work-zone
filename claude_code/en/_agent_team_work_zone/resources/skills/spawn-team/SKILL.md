@@ -77,7 +77,7 @@ Consult the following resources:
 - **Role archetypes** (`resources/role_archetypes/`): coding (3) + config (2) + infra (2) + analysis (2)
 - **This team's existing custom teammates** (`<SELF>_team/teammates/*.md`): Tier 2 archive
 
-Based on Phase 2 decomposition, **assemble a 3–5 person team** (at least 2 in quick mode; **max 5**—more causes coordination cost to explode; if more than 5 are needed, explain why).
+Based on Phase 2 decomposition, **a 3–5 person team is recommended** (at least 2 in quick mode). More than 5 is allowed: Claude Code has no hard limit on the number of teammates; it is only that coordination cost and usage rise with team size. When you go over 5, say so to the user once in the proposal; do not refuse, and do not require anyone to be taken offline first. The subscription-based team size suggestion (the `max_members` paragraph below) still applies as before.
 
 **Team size limit by subscription**: when `model_policy.json` has `max_members` and the lineup (existing teammates included) goes over it, tell the user in Phase 5 "for your subscription I suggest at most <n> teammates; more of them use up your limits faster" and ask them to confirm; if they confirm, go ahead; never refuse outright.
 
@@ -94,7 +94,7 @@ For each teammate output:
   - Fully original inline persona
 - **Model choice**: by default, `member_model` from this team's `<SELF>_team/model_policy.json`; without that file (an older team), `sonnet`. Choices: `haiku` (fast/cheap, good for mechanical polling, small edits) / `sonnet` (good for most coding/review) / `opus` (expensive, good for deep-reasoning architectural design) / `fable` (only when the user names it; first tell the user: a teammate session on Fable may need pay-as-you-go usage, which shows a consent prompt; with no answer in 5 minutes the turn is dropped and the teammate is stuck). What the user names in the conversation always wins. **No `effort` is passed**: it has no effect on teammates, whose effort level follows the lead's current session
 - **Plan-mode gating**: YES means the teammate enters read-only plan mode first and submits a plan for lead approval before implementing; NO means direct execution
-- **Scope**: which files/directories it can touch; **forbidden** list
+- **Scope**: which files/directories it can touch (by default all inside the project root — see work rule 7); **forbidden** list
 - **Deliverables**: what this teammate must produce at the end (code / report / config / test results …)
 
 ### Plan-mode gating decision principles
@@ -172,6 +172,7 @@ If the write fails, carry on, but end your Ready receipt with " .started write F
 Goal: <specific task description>
 Scope: <files/directories you may touch>
 No-go zones: <files/directories strictly off-limits>
+Boundary: write files only inside <project_root>; temporary files at most in /tmp or the temporary directory Claude Code gives this session. To write outside the project, or to read a file outside the project that the user did not name, ask the lead first.
 Deliverables: <what to produce when done>
 Plan-mode gating: <yes/no; if yes, explain approval criteria>
 
@@ -407,7 +408,7 @@ When you change the step headings of this skill, also check that this section, /
 ## Notes
 
 - **Rule 12 applies throughout**: the lead does not do hands-on work; complex tasks must be teamed, not done solo
-- **Max 5**: beyond that coordination overhead spikes significantly
+- **3–5 is a recommendation, not a limit**: Claude Code does not limit the number of teammates; more teammates mean higher coordination cost and usage, so when you go over 5, tell the user once; the subscription-based team size suggestion (`max_members`) still applies as before
 - **Dialogue is the black box**: the user interacts with the lead in natural language only; `/spawn-team` is invoked autonomously by the agent, and the user doesn't need to memorize commands
 - **Team recipe is a reusable asset**: for future similar tasks, the lead can first check `team_recipes/` for precedent
 - **Agent tool must carry `name` (`<slug>-<role>`)**: without `name` you only get a regular subagent that cannot join the team or exchange messages; `team_name` is ignored on CC ≥2.1.178 — don't pass it. Phase 5 user agreement = final authorization — call Agent directly, no second confirmation

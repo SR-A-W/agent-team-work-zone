@@ -338,6 +338,8 @@ date: 2026-04-11 15:30
 
 - **记录决策来源**：把裁定或约定写进文件时，写明谁提议、谁批准；"谁决定的"引用原话，不转述。teammate 之间就契约、接口、字段达成的一致，在 lead 裁定前只是**提议**，记录时标为"提议（待 lead 裁定）"，不写成"X 已裁定"。
 - **裁定改变前提时，说明哪些工作因此作废**：发出裁定的同一条消息里，写明因此不必再做的工作和受影响的人。
+- **只在项目根目录里写文件**：项目根目录是包含 `_agent_team_work_zone/` 的那个目录（`<项目根的绝对路径>`）。新建或修改的文件都放在它下面；临时文件最多放到 `/tmp`（或 Claude Code 给的临时目录）。要写到项目外，或要读用户没有指名的项目外文件，先问用户，得到同意再做。不想入 git 的产出，放在项目里、加进 `.gitignore`，不要挪到项目外。
+  这些不算越界：框架技能里写明要读的文件（例如 `~/.claude/settings.json`）；项目是更大仓库的子目录时，git 写外层仓库的 `.git/`；工具自己写的缓存（例如 pip、npm 的缓存目录）。
 
 ### 8. Meeting room / Roundtable 文件权限
 - **归档权唯一归 issuer（`from`）**：只有文件的发布者（`from` 是你）才能将文件移至 archive。其他任何 agent 均**无归档权**，无论 `to` 是否指向自己。
@@ -419,8 +421,8 @@ date: 2026-04-11 15:30
   - **你自己要等时用 `/loop`**，不在自己的回合里等待——你的回合不结束，teammate 发来的消息同样排队
   - **派生/唤回后核对两样东西**：teammate 第一步写的 `teammates/<名字>/.started`，以及回执末尾的 `Model: <名称>, ID: <ID>`（用法见 `/spawn-team`、`/reactivate-team`）
 - **给正在干活的成员发更正，合并成一条完整消息**：成员在回合中收不到任何消息——你连发的几条更正会在它回合结束时一起到达，那时它已经按旧指示做完了。更正要自成一体，写明"以本条为准"，等到它的回执再发下一条
-- **临时下线（benched）与按需唤回**：在线 teammate 数量受 Claude Code 上限约束。某 teammate 阶段性用不上、或要腾在线名额时，用 `/bench-teammate` 把它临时下线（保留全量档案 + 工位，`status=benched`，**不**被无参 `/reactivate-team` 唤醒）。反过来，**在任何环节——尤其派活 / 开始某任务前——一旦你判断需要某个 benched 成员的专长，应当即向用户提议唤回**，经用户同意（或用户主动点名）后用 `/reactivate-team <name>` 单独唤回。状态表（active / idle / benched / offboarded）由你维护、**对用户是黑箱**——用户只在"提议—同意"层面参与，不接触状态字段、也不在任何清单里勾选
-- **危险操作前主动让 teammate checkpoint**：自动提醒（`TeammateIdle` + exit 2）只在 teammate **自己即将 idle** 且距上次落盘 > 15 分钟时才触发（刚派生或唤醒的成员，前 15 分钟也不会被提醒），且最多挡住 ~15 分钟的丢失窗口。所以重启/关机/长时间挂起前，仍由你 `SendMessage` 逐个让 active teammate 跑 `/checkpoint` 并确认落盘——把自动提醒当兜底、不当唯一保险
+- **临时下线（benched）与按需唤回**：Claude Code 对成员数没有硬上限。某 teammate 阶段性用不上时，用 `/bench-teammate` 把它临时下线（保留全量档案 + 工位，`status=benched`，**不**被无参 `/reactivate-team` 唤醒——省下重启后每人约 7–8 万 token 的恢复开销，它也不再收到空闲检查提醒）。反过来，**在任何环节——尤其派活 / 开始某任务前——一旦你判断需要某个 benched 成员的专长，应当即向用户提议唤回**，经用户同意（或用户主动点名）后用 `/reactivate-team <name>` 单独唤回。状态表（active / idle / benched / offboarded）由你维护、**对用户是黑箱**——用户只在"提议—同意"层面参与，不接触状态字段、也不在任何清单里勾选
+- **重启、升级或关机前，先运行 `/prepare-restart`**：它让每个在线成员 checkpoint、逐个核对文件，全部确认后才告诉用户可以重启。没有收齐确认之前，不要对用户说"可以重启"或"不用等"。自动提醒（`TeammateIdle` + exit 2）只在成员自己即将空闲、且距上次 checkpoint 超过 15 分钟时才触发（刚派生或唤醒的成员，前 15 分钟也不会被提醒），是兜底，不是保证
 - 不要修改任何 teammate 的工位文件（rule #1）。想让 teammate 做事 → `SendMessage`，不直接改文件
 
 **为什么这条必须存在**：Claude Code 的 agent-teams 特性 **不跨 session 持久化 teammate 状态**。lead 重启后 teammate session 全部消失，只有靠 teammate 自己的 `working-context.md` + lead 的 `TEAMMATE_INFO.json` + `/reactivate-team` 三件套才能让 team 恢复。
@@ -455,11 +457,12 @@ date: 2026-04-11 15:30
 | evaluate-team | `/evaluate-team` | team lead 自主 | 分析现有 team 效率：哪些 teammate 在忙、闲、缺角色、冗余 |
 | add-teammate | `/add-teammate` | team lead 自主 | 在现有 team 中增加一个 teammate |
 | remove-teammate | `/remove-teammate` | team lead 自主 | 让某个 teammate 下岗：优雅交接 + 归档产出 |
-| bench-teammate | `/bench-teammate <name>` | team lead 自主 | 把某个 teammate 临时下线（benched）：最终 checkpoint + 关 session 腾名额，保留全量档案；日后 `/reactivate-team <name>` 唤回 |
+| bench-teammate | `/bench-teammate <name>` | team lead 自主 | 把某个 teammate 临时下线（benched）：最终 checkpoint + 关 session，重启后不被无参 `/reactivate-team` 唤醒，保留全量档案；日后 `/reactivate-team <name>` 唤回 |
 | remote-collab | `/remote-collab start\|pull\|push\|stop\|status` | team lead（或扁平工位）按用户要求 | 和另一台机器上的团队通过同一个 git 远端协作：一名 Haiku 查看成员定时查看远端，有发给本团队的文档才告诉 lead；lead 合并、推送；冲突一律退回并报告用户 |
 | broadcast-rule | `/broadcast-rule` | team lead 自主（用户同意该规则变更后） | 把一条规则变更发给每个在线 teammate，记进本团队常设的 `RULES_LEDGER.md` 并跟踪确认；不在线的 teammate 在被唤回时补上 |
+| prepare-restart | `/prepare-restart` | team lead 自主 / 用户 | 重启、升级或关机前：让在线成员 checkpoint 并核对落盘，全部确认后才告诉你可以重启 |
 
-**重要**：`/evaluate-team`、`/add-teammate`、`/remove-teammate`、`/bench-teammate`、`/broadcast-rule` 只在 **team lead 上下文**中有效。若当前是扁平工位误调用，skill 会立即报警并拒绝执行。
+**重要**：`/evaluate-team`、`/add-teammate`、`/remove-teammate`、`/bench-teammate`、`/broadcast-rule`、`/prepare-restart` 只在 **team lead 上下文**中有效。若当前是扁平工位误调用，skill 会立即报警并拒绝执行。
 
 ### Claude Code 内置 skills（直接使用）
 

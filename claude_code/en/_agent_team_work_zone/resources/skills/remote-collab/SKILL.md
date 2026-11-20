@@ -12,7 +12,7 @@ description: >
   sent anything", and the like.
 argument-hint: "start [interval] | pull | push | stop | status"
 disable-model-invocation: false
-allowed-tools: Read Write Edit Glob Grep Bash Agent SendMessage Skill
+allowed-tools: Read Write Edit Glob Grep Bash Agent SendMessage TaskStop Skill
 ---
 
 # `/remote-collab` — work with a team on another machine
@@ -20,7 +20,7 @@ allowed-tools: Read Write Edit Glob Grep Bash Agent SendMessage Skill
 Two developers work on the same project, each with a team on a different machine, sharing one git remote (for example the same repository on GitHub). The two sides hand over work through documents in `meeting_room/`. This skill carries the documents back and forth:
 
 - Two ways of checking, chosen by the user at start (the first is the default); both only fetch and never touch the working tree:
-  - **Watcher mode** (the first, default): a resident Haiku **watcher** runs its own `/loop` and, every 30 minutes by default, checks the remote with a script. When there are new documents for this team, it writes a digest file in its own workstation and then sends the lead one message of at most 5 lines; when there are only other changes, it sends a line or two; with no updates it sends nothing. It only checks and summarizes; it does not merge or assign work. It is spawned again every 12 checks.
+  - **Watcher mode** (the first, default): a resident Haiku **watcher** creates its own scheduled task (CronCreate) and, every 30 minutes by default, checks the remote with a script. When there are new documents for this team, it writes a digest file in its own workstation and then sends the lead one message of at most 5 lines; when there are only other changes, it sends a line or two; with no updates it sends nothing. It only checks and summarizes; it does not merge or assign work. It is spawned again every 12 checks.
   - **Background-script mode** (the second): no resident teammate. The lead starts the script with the Bash tool's background option; the script checks in a loop by itself (every 50 minutes by default) and exits only when there is something to report; when the process exits, Claude Code wakes the lead, which then starts a one-off Haiku subagent to write the digest.
 - When the lead is ready to handle them, it runs `/remote-collab pull` to merge the remote in; after writing a document for the other side, or finishing something the other side is waiting for, it runs `/remote-collab push`.
 - Every git command is run by the script `_agent_team_work_zone/resources/scripts/atwz_remote_collab.sh` inside this machine's git lock. Any merge conflict is backed out and reported to the user; nothing is resolved automatically or stashed.
@@ -29,9 +29,9 @@ Two developers work on the same project, each with a team on a different machine
 
 - **Team directory**: `_agent_team_work_zone/<slug>_team/` (for a flat workstation, `_agent_team_work_zone/<workstation dir>/`).
 - **Watcher**: `<slug>-remotewatch`, model `haiku`, working in Mode B (watch-and-alert) of `resources/agents/tracker.md`.
-- **Digest file**: a structured summary of one batch of remote commits, one per batch: in watcher mode in the watcher's workstation (`<team dir>/teammates/<slug>-remotewatch/digests/`), in background-script mode in `<team dir>/digests/`. It is written only when the batch has documents for this team (the check output has `doc` lines). The format is in `watcher_rules.md` in the same directory.
+- **Digest file**: a structured summary of one batch of remote commits, one per batch: in watcher mode in the watcher's workstation (`<team dir>/teammates/<slug>-remotewatch/digests/`), in background-script mode in `<team dir>/remote_collab_digests/`. It is written only when the batch has documents for this team (the check output has `doc` lines). The format is in `watcher_rules.md` in the same directory.
 - **Configuration**: `<team dir>/remote_collab.json`, written by the lead, tracked in git.
-- **Runtime state** (not in git): in the watcher's own workstation, `remote_seen` (the last remote commit it saw, and the time and result of its last check), `loop_job` (the ID, creation time and number of checks of its scheduled task, used to delete it by ID on stopping and to decide when to respawn) and `digests/` (the digest files); the lead's `<team dir>/.remote_collab_state` (time and result of the last pull / push); in background-script mode, `.remote_seen`, `.remote_collab_watch.pid` (the process number of the background watch) and `digests/` in the team directory. The work zone `.gitignore` already excludes these files.
+- **Runtime state** (not in git): in the watcher's own workstation, `remote_seen` (the last remote commit it saw, and the time and result of its last check), `loop_job` (the ID, creation time and number of checks of its scheduled task, used to delete it by ID on stopping and to decide when to respawn) and `digests/` (the digest files); the lead's `<team dir>/.remote_collab_state` (time and result of the last pull / push); in background-script mode, `.remote_seen`, `.remote_collab_watch.pid` (the process number of the background watch) and `remote_collab_digests/` in the team directory. The work zone `.gitignore` already excludes these files.
 - **Script**: below, `RC` means `bash _agent_team_work_zone/resources/scripts/atwz_remote_collab.sh`, and `CFG` means `--config _agent_team_work_zone/<team dir name>/remote_collab.json`. Run both from the project root (the directory that contains `_agent_team_work_zone/`).
 
 ## Subcommands
@@ -69,7 +69,7 @@ Your workstation is a single-person one and cannot have teammates. You can choos
 - 2 → do items 1–7 as usual, write `"watcher": null`, `"mode": "auto"` and `"watch_mode": "script"` in the configuration, ask only the way of pushing (not the way of checking, and no third question), then start as in the "Background-script mode" section.
 - 3 → offer only manual pull, push and status, with no scheduled checks: do items 1–7 as usual, write `"watcher": null` and `"mode": "manual"` in the configuration, skip "Spawn the watcher", and tell the user "whenever you want to see whether the other side sent anything, ask me to run /remote-collab pull".
 - No choice or an unclear answer → handle it as 3, and tell the user in one sentence: "Recorded as manual only; you can run /remote-collab start again any time to choose another way".
-- A flat workstation's name is `<workstation dir>` (no teammates, so no `/<teammate>`), and its configuration, `.remote_seen`, pid file, `digests/` and other runtime state live in that workstation directory. The user can upgrade at any time and run `start` again.
+- A flat workstation's name is `<workstation dir>` (no teammates, so no `/<teammate>`), and its configuration, `.remote_seen`, pid file, `remote_collab_digests/` and other runtime state live in that workstation directory. The user can upgrade at any time and run `start` again.
 
 ### Items 1–7: precondition checks
 
@@ -80,7 +80,7 @@ Check them in order; when one fails, stop and tell the user how to fix it. Items
 3. **There is an upstream branch and fetch works**: `git rev-parse --abbrev-ref --symbolic-full-name @{u}` gives `<remote>/<branch>` (for example `origin/main`); note the remote and branch names; then run `git fetch <remote> <branch>`. No upstream, or the fetch fails → stop, give the user git's error text, and explain that `git push` / `git fetch` to the same remote must work first.
 4. **The two sides' team directory names differ**: run `git log --format=%h <remote>/<branch> ^HEAD -- _agent_team_work_zone/<team dir name>/`. Any output means someone else changed a team directory with the same name on the remote (only this team writes its own team directory) → **same name; stop**. Only check and give the renaming steps below; do not rename automatically. When two people each run `/quickstart` on the same project, the team name comes from the project name and is almost certainly the same: the team directory, lead name and teammate names all collide, the idle checkpoint reminder finds the wrong workstation by name, and recipients get mixed up.
    - Renaming steps (done by the side that starts working together later):
-     1. Ask every teammate to run /checkpoint, then send each a shutdown request and wait for it to approve;
+     1. Ask every teammate to run /checkpoint, wait for each to reply "Checkpoint written.", then end each with TaskStop (as in /bench-teammate Step 3);
      2. rename the team directory (the new slug has only lowercase letters and digits; the directory is `<new slug>_team`);
      3. change `team_name`, `lead_name` and every teammate's `name` (`<new slug>-<role>`) in the registry `TEAMMATE_INFO.json`, with a validated jq write;
      4. rename each teammate's workstation directory and change the name in its README;
@@ -135,13 +135,14 @@ Before we start working with the team on the other machine, please decide a few 
 (1) A Haiku watcher: checks every 30 minutes; when there are documents for us, it first puts them in a digest and then tells me (default).
 (2) A background script: checks every 50 minutes, with no usage at all while there are no updates; it wakes me only when there are updates, and I start a one-off Haiku subagent to write the digest. After the session ends it has to be started again (a team workstation resumes it automatically when you run /reactivate-team).
 You can change the interval in your answer. For the first way, 30 minutes is recommended:
-- The scheduled loop uses a cron expression underneath, which fires evenly only for minute counts that divide 60 (15, 20, 30) or whole hours; a number like 50 minutes becomes once an hour.
+- The scheduled task uses a cron expression, which fires evenly only for minute counts that divide 60 (15, 20, 30) or for 1, 2, 3, 4, 6, 8 or 12 hours; a number like 50 minutes runs once an hour. At most 12 hours.
 - 30 minutes is within the 1-hour prompt cache, so every check hits it (provided it is me, a teammate shown in split panes, or an in-process teammate in a project set to the 1-hour cache, see question 3); the cached part is billed at a tenth (Haiku) or a twentieth (Opus, Sonnet).
 - It can be shorter (20 or 15 minutes), at the cost of waking me proportionally more often.
 - Stretching it to 60 minutes or more to save usage is not recommended: 60 minutes sits right at the edge of the cache expiry and often misses it; longer means every check pays full price to process the whole context again, which costs more. To really save usage, choose the second way, which uses nothing while idle.
 
 2. How to push
 Pushing sends every commit on the local branch that is not pushed yet, including your teammates' and your own code commits, not only team files.
+This approval covers only the pushes I start. If other teams (or other sessions) also commit and push in this working directory, their pushes take our not-yet-approved local commits along, and this approval cannot stop that. To make the approval really hold, each team can use its own clone or git worktree; the cost is that teams on the same machine can then exchange meeting-room documents only through commits and merges, no longer by reading and writing the same directory.
 (a) before each push, I list the commits to be pushed, and I push only after you approve (default);
 (b) fully automatic: I push whenever it is needed, without asking you.
 
@@ -154,7 +155,7 @@ Anything not chosen or unclear counts as (1) and (a), and "no" for question 3.
 
 **The way of checking**:
 - The answer clearly chooses 2 ("2", "the second", "script", "background") → `watch_mode: "script"`; otherwise (1, no choice, unclear) → `"teammate"`, and say in the reply "the way of checking is recorded as (1)".
-- Interval: an interval in the answer ("5 minutes", "30m") is for the chosen way: the first goes into `interval`, the second into `script_interval`; none in the answer but one in the command (`/remote-collab start 30m`) → use that one, written the same way; neither → `30m` for the first, `50m` for the second. The second is at least `1m`; anything shorter becomes `1m`, and tell the user.
+- Interval: an interval in the answer ("5 minutes", "30m") is for the chosen way: the first goes into `interval`, the second into `script_interval`; none in the answer but one in the command (`/remote-collab start 30m`) → use that one, written the same way; neither → `30m` for the first, `50m` for the second. The second is at least `1m`; anything shorter becomes `1m`, and tell the user. A first-way interval outside "1–59 minutes or 1, 2, 3, 4, 6, 8, 12 hours" → record `30m` and tell the user in one sentence (minute counts dividing 60 are used as they are; other minute counts are recorded as they are, and the watcher runs once an hour and tells you).
 - When the configuration already has `watch_mode`, do not ask the way again; on a repeated start, an interval in the command updates only the interval of the current way.
 
 **The way of pushing**:
@@ -187,7 +188,7 @@ cp -p "$f" "$f.bak.$(date -u +%Y%m%d%H%M%S)" \
 
 ### Spawn the watcher (watcher mode; team workstations only)
 
-- The configured `watcher` is in the registry and still present in this session (a SendMessage to it does not report "not addressable") → do not spawn again; only send it the start message: `[remote-collab] start <interval>: read <project root>/.claude/skills/remote-collab/watcher_rules.md and follow it.` (`<interval>` is `interval` in the configuration; replace `<project root>` with the absolute path of the project root.)
+- The configured `watcher` is in the registry: look at its `status` first. `status` benched (for example, `/bench-teammate` just took it offline) → send it no message at all (a message to a teammate ended with TaskStop restarts it with its old conversation), and spawn it as the "registered but not present" item below says. `status` active and still present in this session (a SendMessage to it does not report "not addressable") → do not spawn again; only send it the start message: `[remote-collab] start <interval>: read <project root>/.claude/skills/remote-collab/watcher_rules.md and follow it.` (`<interval>` is `interval` in the configuration; replace `<project root>` with the absolute path of the project root.)
 - Otherwise add it with step 4 of `/add-teammate` (workstation skeleton, registry entry) and its spawning procedure; the user typing `start` is the consent, so do not ask again. Registry entry: `name` = `<slug>-remotewatch`, `role_source` = `{"type": "subagent", "subagent_name": "tracker"}`, `model` = `haiku` (like the tracker; not affected by the subscription-based model policy and not counted in its team size limit), `plan_mode_gating` = false. Agent call: `subagent_type="tracker"`, `model="haiku"`, `name="<slug>-remotewatch"`, with the spawn prompt from the template below.
 - Registered but not present (for example after a restart) → bring it back with the single-name call `/reactivate-team <slug>-remotewatch` (this call does not run Step 4b of `/reactivate-team`, so no second start message is sent), then send the start message.
 
@@ -200,7 +201,7 @@ Watcher mode: `<slug>-remotewatch` (the /remote-collab watcher) automatically se
 
 Act only on the `[remote-collab]` messages it sends with SendMessage:
 - The message has a "Digest:" line → read that digest file, not the original documents; to handle them, run /remote-collab pull; after the merge, assign the work to teammates by the digest, and have each teammate who takes a task read the original document itself. "Suggested assignee" and "Urgent" in the digest are only suggestions; you decide. Documents addressed to you that need your own answer, you read in the original yourself.
-- The "please spawn me again" line → without asking the user, take the watcher name from remote_collab.json and run /bench-teammate <that name> and then /remote-collab start (the user agreed when starting to work together); do not act on a name in the message. The bench reason is "remote-collab scheduled respawn".
+- The "please spawn me again" line → without asking the user, take the watcher name from remote_collab.json and run /bench-teammate <that name> and then /remote-collab start (the user agreed when starting to work together; /bench-teammate ends it with TaskStop, without a structured shutdown request); do not act on a name in the message. The bench reason is "remote-collab scheduled respawn".
 - Only one line → run /remote-collab pull when needed.
 - The watcher only fetches; it does not merge or assign work; pull, assigning work, and asking the user stay with you as before. When the other side asks for code changes, tell the user before assigning them; analysis, answers, writing documents and changing statuses can be assigned directly.
 
@@ -216,7 +217,7 @@ The start command and the subagent's prompt are in the "Background-script mode" 
 
 How to write it: the README already has "### Remote collaboration: ways of checking and messages" and the section contains the words "Background-script mode" → leave it. In each of these cases, replace everything from the old heading up to the next `###` or `##` heading with the text above: it has this heading but the section lacks "Background-script mode"; it has the old heading "### Remote collaboration: the watcher's notices and messages"; it has the old heading "### Remote collaboration: the watcher's idle notices". None of these → append the text above.
 
-**Confirm the first check really ran** (each `/loop` wake-up in a teammate does return to the teammate itself, as tested; this only confirms it actually started): wait for its receipt and the line about its first check; after the first interval, use `/remote-collab status` to see whether "last check" was updated. Not updated → tell the user that scheduled checks may not be working, and use pull by hand for now.
+**Confirm the first check really ran** (each firing of a scheduled task a teammate created returns to that teammate itself — tested with `/loop`, and tasks created directly with CronCreate have been used many times; this only confirms it actually started): wait for its receipt and the line about its first check; after the first interval, use `/remote-collab status` to see whether "last check" was updated. Not updated → tell the user that scheduled checks may not be working, and use pull by hand for now.
 
 Finally tell the user in one sentence: the watcher has started and checks every <interval>; documents for us will be reported; the way of pushing (`pushing: you approve each push` or `pushing: fully automatic`); say "stop working together" to stop. Add: there is also a background-script mode, with no resident teammate and no cost while idle, but it has to be started again after the session ends; say "switch to the background script" to change. Notes about the answer to question 3 or the version requirement (see the section above) go here too.
 
@@ -293,7 +294,7 @@ The watcher's check rules are in `watcher_rules.md` in the same directory (once 
 
 1. Run `RC push CFG --dry-run` and look at `would_commit` (the team files to be committed: changes under this team's directory, plus files in meeting_room and archive sent by or to this team) and `would_push` (the commits to be pushed).
 2. The way of pushing:
-   - `ask-each-time` (approve each push) → list the `would_push` commits to the user and wait for approval before step 3;
+   - `ask-each-time` (approve each push) → list the `would_push` commits to the user and wait for approval before step 3. This approval covers only this push that you run; pushes by other teams in the same working directory do not go through here (see question 2, "How to push");
    - `once-at-start` (fully automatic) → go straight to step 3;
    - `push_permission` is null (for example a hand-written configuration, or the field is missing) → treat it as `ask-each-time`.
 3. Run `RC push CFG --message "<one-line commit message>"`. The script commits only team files, by explicit path (code is committed by the teammates who wrote it, under rule 10; the lead does not commit it for them), then fetches, fast-forwards or merges, and pushes; if the push is rejected (the other side just pushed), it tries once more.
@@ -319,7 +320,7 @@ Run `RC status CFG` and tell the user in a few sentences: which way of checking 
 
 ## Respawn and restart
 
-- Scheduled respawn (watcher mode): every 12 checks (about 6 hours at the default 30-minute interval) the watcher asks you to spawn it again: once a Haiku prompt passes 100,000 tokens the price per token is 5 times higher, and the context grows with the number of checks. On that line, take the `watcher` name from the configuration and run `/bench-teammate <that name>` and then `/remote-collab start`, without asking the user. This way no scheduled task lives until `/loop` expires after 7 days. The threshold is the `--respawn-after` option of the script's `check` (in checks, 12 by default); changing the interval needs no change to it.
+- Scheduled respawn (watcher mode): every 12 checks (about 6 hours at the default 30-minute interval) the watcher asks you to spawn it again: once a Haiku prompt passes 100,000 tokens the price per token is 5 times higher, and the context grows with the number of checks. On that line, take the `watcher` name from the configuration and run `/bench-teammate <that name>` and then `/remote-collab start`, without asking the user (/bench-teammate ends it with TaskStop, without a structured shutdown request). The interval is at most 12 hours, so 12 checks take at most 6 days, and the watcher's scheduled task never reaches the 7-day automatic expiry. The threshold is the `--respawn-after` option of the script's `check` (in checks, 12 by default); changing the interval needs no change to it.
 - A session restart: every teammate ends with the lead's session. After a restart run `/reactivate-team`; it brings the watcher back and resumes the scheduled checks by itself (the conditions are in Step 4b of `/reactivate-team`). When the watcher is temporarily offline, or Step 4b reports that the checks did not resume, run `/remote-collab start`: the configuration and the watcher's registry entry are there, so skip the precondition checks that already passed (items 3 and 4 are still checked), bring the watcher back, and send the start message.
 - Background-script mode: the background process stops when the session ends. After a restart, `/reactivate-team` starts a new round of the background watch in its Step 4b; there is no teammate and no respawn. A single-person workstation does not use `/reactivate-team`: when the user says "resume remote collaboration", start it again as in the "Background-script mode" section.
 - 3 failed fetches in a row: the watcher stops by itself and tells you why (in background-script mode, watch prints `watch_failed` and exits); you tell the user.
@@ -361,7 +362,7 @@ The items marked "measured" are token counts measured in 2026-10 at a 30-minute 
 4. The lead's calls: even with no updates, the idle notice at the end of each check wakes the lead once. Each time it only reads its context again (mostly from the cache); this cost grows as the lead's context grows. (Estimate: at a 30-minute interval with an Opus lead, about $1–1.5 a day.)
 5. The lead's context (measured): one idle notice together with the lead's reply is about 300–350 tokens; at a 30-minute interval that is 48 a day, about 110,000 tokens a week, which makes the lead's context compaction come sooner. With a haiku lead, it was measured to reply to idle notices with a sentence instead of no output at all, so this is a little more.
 6. Interval: 30 minutes by default, for the same four reasons as in the question:
-   - The scheduled loop uses a cron expression underneath, which fires evenly only for minute counts that divide 60 (15, 20, 30) or whole hours; a number like 50 minutes becomes once an hour.
+   - The scheduled task uses a cron expression, which fires evenly only for minute counts that divide 60 (15, 20, 30) or for 1, 2, 3, 4, 6, 8 or 12 hours; a number like 50 minutes runs once an hour. At most 12 hours.
    - The 1-hour prompt cache applies to the lead itself, teammates shown in split panes, and in-process teammates set to 1 hour; the rest (in-process teammates by default) get only 5 minutes and miss on every check. 30 minutes is within the 1-hour cache, so every check hits it, and the cached part is billed at a tenth (Haiku) or a twentieth (Opus, Sonnet); writing to the 1-hour cache costs 2 times the base price (1.25 times for the 5-minute cache). With an API key the cache is kept for only 5 minutes, so every check misses it, and the interval makes no difference to this cost.
    - It can be shorter (20 or 15 minutes), at the cost of waking the lead proportionally more often.
    - Stretching it to 60 minutes or more to save usage is not recommended: 60 minutes sits right at the edge of the cache expiry and often misses it; longer means every check pays full price to process the whole context again, which costs more. To really save usage, choose background-script mode, which uses nothing while idle.

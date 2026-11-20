@@ -1,19 +1,19 @@
 ---
 name: bench-teammate
 description: >
-  把某个 teammate 临时下线（benched）：让它做最终 checkpoint、关闭其 session 腾出在线名额，
+  把某个 teammate 临时下线（benched）：让它做最终 checkpoint、关闭其 session（之后重启时不会被无参 /reactivate-team 唤醒），
   但**保留全量档案 + 工位 + 文档**，并在 TEAMMATE_INFO.json 里把 status 置为 benched。
   与 /remove-teammate（永久下岗）不同——benched 语义是"还会回来"，日后用
   `/reactivate-team <name>` 单独唤回。Team lead 自主调用（用户同意后）。只在 team lead 上下文有效。
 disable-model-invocation: false
-allowed-tools: Read Write Edit Glob Grep Bash
+allowed-tools: Read Write Edit Glob Grep Bash ToolSearch TaskStop
 ---
 
 # `/bench-teammate` — 把某个 teammate 临时下线（benched）
 
 ## 何时用
 
-Claude Code 对**同时在线**的 teammate 数量有上限。当某个 teammate **当前阶段用不上**、或你需要**腾出在线名额**给别人时，把它 bench 掉：它不再占用在线名额，但工位、文档、档案全部保留，日后随时单独唤回。
+Claude Code 对成员数没有硬上限，空闲的成员本身也不花用量。当某个 teammate **当前阶段用不上**时，把它 bench 掉，省下两样：重启后无参 `/reactivate-team` 不会唤醒它（每唤醒一人，恢复约花 7–8 万 token）；它也不再收到空闲检查提醒。工位、文档、档案全部保留，日后随时单独唤回。
 
 - **bench vs remove**：`/remove-teammate` = 永久下岗（移入 `offboarded_teammates`、精简档案、语义"任务完成不再回来"）；`/bench-teammate` = 临时下线（**留在** `active_teammates`、`status=benched`、全量档案、语义"还会回来"）。
 - **唤回是 lead 的常驻判断**（见 README 工作守则）：任何时候（尤其派活 / 开始某任务前）发现需要某个 benched 专长，向用户提议、经同意后用 `/reactivate-team <name>` 唤回。
@@ -41,7 +41,7 @@ Claude Code 对**同时在线**的 teammate 数量有上限。当某个 teammate
 
 下线时我会：
 1. 要求它做**最终 checkpoint**（写 working-context.md 的 Part A 快照 + Part B 工作日志）
-2. 关闭它的 session，腾出 1 个在线名额
+2. 关闭它的 session；之后重启时，无参 `/reactivate-team` 不会唤醒它，它也不再收到空闲检查提醒
 3. 保留它的工位/文档/档案原封不动
 4. TEAMMATE_INFO.json：status → benched，记录 benched_at + 原因（**仍留在 active_teammates**）
 
@@ -68,23 +68,29 @@ You are being temporarily benched (not removed). Before I close your session, ru
 entry capturing recent context and your in-flight work, so the next time you're woken
 you can resume cleanly. Your workstation at
 _agent_team_work_zone/<SELF>_team/teammates/<name>/ will be fully preserved.
-Reply with "Checkpoint written." when done.
+When done, send "Checkpoint written." to team-lead with SendMessage.
+You do not need to send any structured shutdown reply: once you answer
+"Checkpoint written.", I will end your session from my side.
 ```
 
 等它回执 "Checkpoint written." 再进入 Step 3。
 
-> **/remote-collab 的查看成员**（`<slug>-remotewatch`）：上面那段请求里的 "Part A snapshot AND a Part B journal entry" 改为 "Part A only (as in your minimal checkpoint); do not add a Part B entry"。它每查看 12 轮（默认 30 分钟间隔约 6 小时）就会被重新派生一次，每次都写 Part B 的话，工位文件会越来越长，叫回时都要读进来。它收到这个请求时，会先按 ID 删掉自己的定时任务、再删掉工位里的 `loop_job`（重新派生的查看成员从第 1 轮开始计数），然后做 checkpoint（规则在它的 watcher_rules.md 里）。
+> **/remote-collab 的查看成员**（`<slug>-remotewatch`）：上面那段请求里的 "Part A snapshot AND a Part B journal entry" 改为 "Part A only (as in your minimal checkpoint: atwz_checkpoint_write.sh begin … --no-journal, then finish); do not add a Part B entry"。它每查看 12 轮（默认 30 分钟间隔约 6 小时）就会被重新派生一次，每次都写 Part B 的话，工位文件会越来越长，叫回时都要读进来。它收到这个请求时，会先按 ID 删掉自己的定时任务、再删掉工位里的 `loop_job`（重新派生的查看成员从第 1 轮开始计数），然后做 checkpoint（规则在它的 watcher_rules.md 里）。
 
 **(B) teammate 已死**（session 重启后从未在本 session 唤醒、或卡死无响应）：无法做新 checkpoint → 沿用它磁盘上的上次 checkpoint，直接进入 Step 3（无需关闭 session，因为它本就不在线）。向用户说明"它将以上次 checkpoint 的状态被标记 benched"。
 
-## Step 3: 关闭 session 腾出名额（仅情况 A 需要）
+## Step 3: 关闭 session（仅情况 A 需要）
 
-若 teammate 存活，向它发**优雅关闭请求**（shutdown_request），结束它当前的 session、腾出在线名额：
+收到 "Checkpoint written." 后，用 TaskStop 结束它的 session：`TaskStop`，`task_id` 填它的名字（例如 `<slug>-<角色>`）。TaskStop 可能是延后加载（deferred）的工具：工具列表里还没有它时，先用 ToolSearch 加载（查询 `select:TaskStop`）。不再发结构化的关闭请求（shutdown_request）：Claude Code 文档里没有这种消息，工具说明把它标为旧接口，而且没有给出逐字写法时，有的成员不会发结构化回执，会一直关不掉。
 
-```
-Checkpoint received. You are now benched — shutting down your session. You will be
-woken later via /reactivate-team if needed. Thank you.
-```
+- **停掉之后，任何人都不要再给它的名字发 SendMessage**：给已停掉或已关闭的成员发消息，会把它带着原有的全部对话重新启动（Claude Code 2.1.316 实测，返回 "was not running; resumed it as an in-process teammate with N prior messages"）。对定期重新派生来说，这等于把本来要甩掉的过长上下文又带了回来。所以 TaskStop 之后紧接着做 Step 4（登记表）；要重新派生的，紧接着派生，派生前不要先 ping 它。
+- TaskStop 报错（例如找不到这个名字）→ 退回结构化关闭请求，消息里必须附上对方回执的逐字写法（不附的话，Haiku 成员常常不知道结构化回执怎么发）：
+  ```
+  SendMessage(to="<名字>", message={"type": "shutdown_request", "reason": "Benched; your checkpoint is written. To accept, call SendMessage with to=\"team-lead\" and message={\"type\": \"shutdown_response\", \"request_id\": \"<the request_id you received>\", \"approve\": true}. The message must be that object, not text."})
+  ```
+  它仍回不了 → 告诉用户它的名字，请用户在界面里结束它。
+- 结束后用原名重新派生不会得到 `-2` 后缀（多次实际使用；Claude Code 2.1.316 实测 Haiku 两次、Opus 一次）。
+- 它建的定时任务随它的会话结束，不需要 lead 代删（2.1.316 实测，同进程成员；分窗格成员没测）。`/remote-collab` 的查看成员仍在 checkpoint 前自己按记下的 ID 删掉（见 Step 2），不依赖这一点。
 
 > 关闭只是结束该 teammate 的 session。CC ≥2.1.178 下会话级 team 自动清理，**不再残留 ghost 条目**；日后 `/reactivate-team <name>` 唤回时直接 spawn 即可（无需任何 `TeamCreate`/`TeamDelete` 预处理——那两个工具已删除）。
 >
@@ -120,7 +126,7 @@ tmp="$(mktemp "$(dirname "$info")/.info.XXXXXX")" && cp -p "$info" "$tmp" \
 ✅ <name> 已临时下线（benched）
 
 - 最终 checkpoint: <已写 / 沿用上次（teammate 已死）>
-- Session: <已关闭，腾出 1 个在线名额 / 本就不在线>
+- Session: <已关闭 / 本就不在线>
 - 工位: 全部保留在 teammates/<name>/
 - TEAMMATE_INFO.json: status → benched（仍在 active_teammates），原因: <reason>
 
@@ -132,7 +138,7 @@ benched（临时下线）: <benched 列表>
 
 ## 注意事项
 
-- **bench 是中性流程**，不带惩罚含义——只是名额管理 + 阶段性休眠。
+- **bench 是中性流程**，不带惩罚含义——只是阶段性休眠：重启时不花恢复它的开销，也不收空闲检查提醒。
 - **最终 checkpoint 由 teammate 自己做**（Rule #1）：lead 不替写工位文件；teammate 已死则接受沿用上次 checkpoint。
 - **工位/档案一律保留**——这正是 bench 与 remove 的核心区别。
 - **默认不交接任务**：未完成工作随工位保留，唤回后续做；只有他人当下被阻塞时才重派那几项。

@@ -126,7 +126,9 @@ cat <<EOF
   升级：npx agent-team-work-zone@latest upgrade
        （全局安装的：npm i -g agent-team-work-zone@latest，然后 atwz upgrade；
         源码安装的：bash _agent_team_work_zone/upgrade.sh）
-  升级后请重启 Claude Code 会话，并对正在运行的团队执行 /reactivate-team。
+  重启不会自动升级，请先在项目根目录的终端里运行上面与你的安装方式对应的那条升级命令。
+  （给 lead：把上面这几行升级命令原样转告用户，一字不改，不要概括。）
+  升级后，重启前先让 lead 运行 /prepare-restart（本会话里如果还没有这个技能，就照旧让每个成员 /checkpoint），重启后对正在运行的团队执行 /reactivate-team。
   不想再看到这条提示：设置 ATWZ_UPDATE_CHECK=0，或创建文件 _agent_team_work_zone/.no_update_check
 EOF
 exit 0

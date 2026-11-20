@@ -114,7 +114,7 @@ Teammates to restore (status ∈ active/idle): N
    - Role source: <role_source.type> (<path or subagent_name>)
    - Model: <model>
    - Originally spawned: <spawned_at>
-   - Last checkpoint: <"how long ago" computed from working-context.md mtime (authoritative); show the file's `_Last updated:` header timestamp as the human-readable value | "never checkpointed" (no working-context.md)>
+   - Last checkpoint: <the `last=` value from `verify` (below), plus how long ago | "incomplete: <what is missing>" | "never checkpointed" (`missing`)>
    - Previously revived: <revived_count> times
    (for the /remote-collab watcher, add after its name: "(the /remote-collab watcher; scheduled checks resume automatically after it is restored)")
 
@@ -131,7 +131,11 @@ to self-recover. If some teammate's last checkpoint is old, it may not fully rec
 please decide whether to proceed for such teammates.)
 ```
 
-> **Source of "Last checkpoint" (schema v2)**: as of v2 a teammate **no longer** writes `last_checkpoint_at` into `TEAMMATE_INFO.json` (the field is removed — see `docs/teammate_info_schema.md`). The authoritative "how long ago" comes from that teammate's `working-context.md` **file mtime** (every `/checkpoint` overwrite refreshes it; it is also the idle hook's sole authority); the human-readable timestamp shown is the file's `_Last updated:` header line (model-written by hand, may carry timezone inconsistency, so display-only, not authoritative). A legacy `last_checkpoint_at` left on old installs is **tolerated but ignored**.
+> **Source of "Last checkpoint"**: before listing, run for each teammate in the wake set
+>
+>     bash {project_root}/_agent_team_work_zone/resources/scripts/atwz_checkpoint_write.sh verify <absolute path of its workstation>
+>
+> It prints one line: `ok last=<time>` (the file's `_Last updated:` value, which `/checkpoint`'s script writes; ` written_by_hand` is appended for a file written before the script existed — that is fine), `incomplete: <what is missing>`, or `missing`. Show `last=` as the last checkpoint time; mark `incomplete` and `missing` in the list. The teammate is not online at this point, so reading its file is not "reading it while it works". A teammate **no longer** writes `last_checkpoint_at` into `TEAMMATE_INFO.json` (removed in schema v2 — see `docs/teammate_info_schema.md`); a legacy field left on old installs is **tolerated but ignored**.
 
 > The benched line is purely informational — **do not** have the user pick which to wake here, and **do not** count benched in the "confirm reactivation" scope.
 
@@ -141,7 +145,7 @@ Wait for user confirmation. **Do not proceed without consent** — each Agent to
 
 For each teammate in the **wake set** (Step 1 already filtered it by invocation form — no-arg = `status ∈ {active, idle}` in array order; named = just that one):
 
-**3.1 Prepare spawn prompt** (key: guide the teammate to read its workstation and self-recover):
+**3.1 Prepare spawn prompt** (key: guide the teammate to read its workstation and self-recover). Fill `{last_checkpoint_time}` with the file's `_Last updated:` value (the `last=` from Step 2), or `unknown` if there is none:
 
 > **Fill in `{project_root}` with an ABSOLUTE path** — the absolute directory that contains `_agent_team_work_zone/` directly — normally the directory your own session was started in. `git rev-parse --show-toplevel` is only a hint: use its output only after checking that `_agent_team_work_zone/` is directly inside it, because when the project is a subdirectory of a larger repository it points to the outer repository. A teammate's working directory is not necessarily the project root (observed: a teammate process ran in `…/_agent_team_work_zone/<team>`) and `CLAUDE_PROJECT_DIR` is not set in its Bash, so relative paths in the prompt can fail — the `.started` write would then fail silently.
 
@@ -191,9 +195,10 @@ Before doing anything else:
    append it to the end of your own README.md (you may only edit your own file).
 6. Rule changes: if {project_root}/_agent_team_work_zone/{team_name}/RULES_LEDGER.md exists, read it; record every rule whose id is not yet in the "## Team rule changes" section of your README (create that section directly above the <!-- TEAMMATE_RULES:START --> line; if your README has no such line, put the section at the end of your README; never inside or below that block), and end your receipt line with " ACK <id>, <id>…" (or " Rules: up to date").
 
-If working-context.md looks corrupted, empty, or is missing sections, DO NOT
-invent content — message the team lead via SendMessage asking for guidance
-before starting work.
+If working-context.md is missing, empty, has no "_Last updated:" line, has fewer than
+the 9 Part A sections, or has no Part B, DO NOT invent content: still send the receipt,
+and end its line with " Checkpoint incomplete: <what is missing>". The lead decides
+what to do; wait for its message.
 
 After reading, use the SendMessage tool to send the team lead exactly one line:
 "Resumed from checkpoint at {last_checkpoint_time}. Ready. Model: <model name>, ID: <model ID>"
@@ -242,6 +247,8 @@ Binary judgment:
 **Model check (on success)**: the receipt ends with `Model: <name>, ID: <id>`, quoted by the teammate from its own system prompt. Record the ID in Step 4 as `model_resolved`. Compare it with the registry `model` and with the `Model` line of the teammate's README: an alias (`haiku` / `sonnet` / `opus` / `fable`) matches if the ID contains it (case-insensitive); a specific ID must be equal. On a mismatch, **flag it** in the Step 5 report — do not edit the registry `model` (it records what was requested; an alias may be intentional) and do not edit the teammate's README (rule #1; ask the teammate to correct it at its next /checkpoint). If the receipt says `Model: not stated` or has no ID, leave `model_resolved` unset and report "model unconfirmed". This is a **cross-check, not a guarantee** — the ID is self-reported from the system prompt.
 
 **Rules backup (on success)**: if the receipt also says `Rules healed; old section backed up to <file>`, the teammate's README had an old rules section that was replaced; the backup holds that old section, including any user notes that sat after the rules. Mention it in the Step 5 report so the user can restore anything that was not a rule. If the receipt carries `ACK <id>` (for example `ACK R-20261004-1`), fill those rows in RULES_LEDGER.md.
+
+**Incomplete checkpoint (on success)**: if the receipt ends with `Checkpoint incomplete: <what is missing>`, or Step 2's `verify` said `incomplete` / `missing`, the teammate is online but its file did not tell it everything. List it on its own line in the Step 5 report with what is missing, and suggest to the user: tell the teammate about its latest reports in the roundtable and its tasks in the registry, then ask it to run `/checkpoint` once. Do not assign other work before that.
 
 **Unread files (on success)**: if the receipt carries `Unread: <file>`, the teammate did not finish reading that file. Before you assign any work, ask it to finish reading the file (from the offset the read notice gives) and to confirm.
 
@@ -320,6 +327,7 @@ Team <team_name> reactivated:
 ⚠ Model mismatch (only if any): <name>: registry `<model>` / README `<model>` vs reported `<id>`
 ⚠ Rules backup (only if any): <name>: old rules section saved to <file> — check it for your own notes
 ⚠ Unread files (only if any): <name>: <file> — asked to finish reading before any work
+⚠ Checkpoint incomplete (only if any): <name>: <what is missing> — suggest: tell it its latest roundtable reports and registry tasks, then have it run /checkpoint
 ⚠ Overdue / unformatted commitments (only if any): <name>: <count> overdue (oldest <date the entry was made> | undated), <count> unformatted — ruled per entry: done / keep open / void
 
 ❌ Failed to reactivate (M):
@@ -349,7 +357,7 @@ Old version (CC ≤2.1.177): the on-disk `config.json`'s `members` array kept de
 
 ### If working-context.md is corrupted
 
-The teammate's spawn prompt already instructs it — on corruption, the teammate will SendMessage the lead for guidance rather than blindly starting work.
+Step 2's `verify` shows it before spawning, and the spawn prompt tells the teammate not to invent content but to end its receipt with `Checkpoint incomplete: <what is missing>` and wait for the lead. Handle it as "Incomplete checkpoint" in 3.3.
 
 ### If TEAMMATE_INFO.json is malformed
 

@@ -2,19 +2,19 @@
 name: bench-teammate
 description: >
   Temporarily take a teammate offline (benched): have it write a final checkpoint, close its
-  session to free an online slot, but **keep its full record + workstation + docs**, and set its
+  session (after a restart, no-arg /reactivate-team will not wake it), but **keep its full record + workstation + docs**, and set its
   status to benched in TEAMMATE_INFO.json. Unlike /remove-teammate (permanent offboard), benched
   means "will come back" — wake it later with `/reactivate-team <name>`. Team lead invokes
   autonomously (after user consent). Only valid in team lead context.
 disable-model-invocation: false
-allowed-tools: Read Write Edit Glob Grep Bash
+allowed-tools: Read Write Edit Glob Grep Bash ToolSearch TaskStop
 ---
 
 # `/bench-teammate` — Temporarily take a teammate offline (benched)
 
 ## When to use
 
-Claude Code caps the number of **concurrently online** teammates. When a teammate is **not needed in the current phase**, or you need to **free an online slot** for someone else, bench it: it no longer occupies an online slot, but its workstation, docs, and record are all preserved, ready to be woken individually later.
+Claude Code has no hard limit on the number of teammates, and an idle teammate uses nothing by itself. When a teammate is **not needed in the current phase**, bench it. This saves two things: after a restart, no-arg `/reactivate-team` does not wake it (waking one teammate costs about 70–80 thousand tokens to restore it); and it no longer gets idle-check reminders. Its workstation, docs, and record are all preserved, ready to be woken individually later.
 
 - **bench vs remove**: `/remove-teammate` = permanent offboard (moved to `offboarded_teammates`, slim record, semantics "task done, not coming back"); `/bench-teammate` = temporary offline (**stays in** `active_teammates`, `status=benched`, full record, semantics "will come back").
 - **Waking is the lead's standing judgment** (see README work rules): at any time (especially when assigning work / before starting a task) where a benched specialty is needed, propose it to the user and, after consent, wake it via `/reactivate-team <name>`.
@@ -42,7 +42,7 @@ Its current tasks:
 
 When benching I will:
 1. Ask it to write a **final checkpoint** (Part A snapshot + Part B work journal in working-context.md)
-2. Close its session, freeing 1 online slot
+2. Close its session; after a restart, no-arg `/reactivate-team` will not wake it, and it no longer gets idle-check reminders
 3. Keep its workstation/docs/record untouched
 4. TEAMMATE_INFO.json: status → benched, record benched_at + reason (**still in active_teammates**)
 
@@ -69,23 +69,29 @@ You are being temporarily benched (not removed). Before I close your session, ru
 entry capturing recent context and your in-flight work, so the next time you're woken
 you can resume cleanly. Your workstation at
 _agent_team_work_zone/<SELF>_team/teammates/<name>/ will be fully preserved.
-Reply with "Checkpoint written." when done.
+When done, send "Checkpoint written." to team-lead with SendMessage.
+You do not need to send any structured shutdown reply: once you answer
+"Checkpoint written.", I will end your session from my side.
 ```
 
 Wait for its "Checkpoint written." receipt before Step 3.
 
-> **The /remote-collab watcher** (`<slug>-remotewatch`): in the request above, replace "Part A snapshot AND a Part B journal entry" with "Part A only (as in your minimal checkpoint); do not add a Part B entry". It is spawned again every 12 checks (about 6 hours at the default 30-minute interval), and a Part B entry each time would keep growing its workstation file, which it reads in again on every restore. On this request it first deletes its own scheduled task by ID, then deletes `loop_job` in its workstation (so that the respawned watcher counts rounds from 1), then checkpoints (the rule is in its watcher_rules.md).
+> **The /remote-collab watcher** (`<slug>-remotewatch`): in the request above, replace "Part A snapshot AND a Part B journal entry" with "Part A only (as in your minimal checkpoint: atwz_checkpoint_write.sh begin … --no-journal, then finish); do not add a Part B entry". It is spawned again every 12 checks (about 6 hours at the default 30-minute interval), and a Part B entry each time would keep growing its workstation file, which it reads in again on every restore. On this request it first deletes its own scheduled task by ID, then deletes `loop_job` in its workstation (so that the respawned watcher counts rounds from 1), then checkpoints (the rule is in its watcher_rules.md).
 
 **(B) Teammate already dead** (never woken this session after a restart, or stuck/unresponsive): no new checkpoint possible → use its last on-disk checkpoint and go straight to Step 3 (no session to close, since it isn't online). Tell the user "it will be marked benched at the state of its last checkpoint".
 
-## Step 3: Close the session to free the slot (only needed in case A)
+## Step 3: Close the session (only needed in case A)
 
-If the teammate is alive, send it a **graceful shutdown request** (shutdown_request) to end its current session and free the online slot:
+After "Checkpoint written." arrives, end its session with TaskStop: `TaskStop` with `task_id` set to its name (for example `<slug>-<role>`). TaskStop may be a deferred tool: if it is not in your tool list yet, load it with ToolSearch first (query `select:TaskStop`). Do not send a structured shutdown request (shutdown_request) any more: the Claude Code documentation has no such message, the tool description marks it as a legacy interface, and without the exact form of the reply, some teammates do not send the structured reply and never shut down.
 
-```
-Checkpoint received. You are now benched — shutting down your session. You will be
-woken later via /reactivate-team if needed. Thank you.
-```
+- **After stopping it, nobody sends a SendMessage to its name again**: a message to a stopped or shut-down teammate restarts it with its whole earlier conversation (tested on Claude Code 2.1.316, which returns "was not running; resumed it as an in-process teammate with N prior messages"). For a scheduled respawn this brings back exactly the long context it was meant to drop. So right after TaskStop do Step 4 (the registry); when it is to be spawned again, spawn it right away, without pinging it first.
+- TaskStop reports an error (for example, no such name) → fall back to the structured shutdown request, and put the exact form of the reply in the message (without it, Haiku teammates often do not know how to send the structured reply):
+  ```
+  SendMessage(to="<name>", message={"type": "shutdown_request", "reason": "Benched; your checkpoint is written. To accept, call SendMessage with to=\"team-lead\" and message={\"type\": \"shutdown_response\", \"request_id\": \"<the request_id you received>\", \"approve\": true}. The message must be that object, not text."})
+  ```
+  Still no reply → tell the user its name and ask them to end it in the interface.
+- Spawning it again under the same name afterwards does not get a `-2` suffix (seen in use many times; tested on Claude Code 2.1.316 with Haiku twice and Opus once).
+- The scheduled tasks it created end with its session; the lead does not need to delete them (tested on 2.1.316 with in-process teammates; split-pane teammates not tested). The `/remote-collab` watcher still deletes its own task by the recorded ID before its checkpoint (see Step 2), and does not rely on this.
 
 > Shutdown just ends that teammate's session. Under CC ≥2.1.178 the session-level team auto-cleans, so it **no longer leaves a ghost entry**; a later `/reactivate-team <name>` simply spawns it directly (no `TeamCreate`/`TeamDelete` preprocessing — those two tools have been removed).
 >
@@ -121,7 +127,7 @@ tmp="$(mktemp "$(dirname "$info")/.info.XXXXXX")" && cp -p "$info" "$tmp" \
 ✅ <name> temporarily benched
 
 - Final checkpoint: <written / reused last (teammate was dead)>
-- Session: <closed, freed 1 online slot / was not online>
+- Session: <closed / was not online>
 - Workstation: fully preserved at teammates/<name>/
 - TEAMMATE_INFO.json: status → benched (still in active_teammates), reason: <reason>
 
@@ -133,7 +139,7 @@ Wake it back with `/reactivate-team <name>` when needed.
 
 ## Notes
 
-- **Bench is a neutral process**, no punitive meaning — just slot management + phased dormancy.
+- **Bench is a neutral process**, no punitive meaning — just phased dormancy: no cost to restore it at a restart, and no idle-check reminders.
 - **The final checkpoint is written by the teammate itself** (Rule #1): the lead does not write its workstation files; if the teammate is dead, accept reusing its last checkpoint.
 - **Workstation/record always preserved** — this is the core difference between bench and remove.
 - **No handoff by default**: unfinished work stays with the workstation and resumes when woken; only reassign the few items others are currently blocked on.

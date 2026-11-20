@@ -47,6 +47,7 @@ allowed-tools: Read Write Edit Glob Grep
 - **Plan-mode gating**: <YES / NO>
 - **作用域**: <具体可碰的文件/目录>
 - **禁区**: <不能碰的>
+- **边界**: 只在项目根目录里写文件（守则第 7 条）
 - **交付物**: <产出什么>
 - **与现有 team 的协作**: <谁给它派活、它的产出给谁>
 
@@ -123,6 +124,7 @@ date -u +%Y-%m-%dT%H:%M:%SZ > <project_root>/_agent_team_work_zone/<SELF>_team/t
 （lead 靠它区分"根本没启动"和"正在忙"。只在这里写，每次 spawn 写一次。写失败也继续，
 但在就绪回执末尾加上 " .started write FAILED: <错误信息>"。）
 角色定义：<引用或填入内容>
+边界：只在 <project_root> 里写文件，临时文件最多放到 /tmp 或 Claude Code 给本会话的临时目录；要写到项目外或读用户没指名的项目外文件，先问 lead。
 任务：<细节>
 Plan-mode gating: <YES/NO + 批准标准>
 
@@ -187,4 +189,4 @@ completed/TODO/commitments 5 个文件已由 lead 初始化）。按 Rule 13 维
 - **不重复组建整个 team**：只加一个人，现有 team 保持
 - **继承团队规范**：新 teammate 的 spawn prompt 里要明确写让它把产出写到 `<SELF>_team/roundtable/`
 - **Amendment 不是新 recipe**：用追加而非新建，保持 team 演化历史清晰
-- **最多控制在 5 人**：如果加上之后超过 5 人，先警告用户并问是否真的需要（或者是不是该移除某个冗余的）
+- **5 人是建议，不是上限**：加上之后超过 5 人时，提醒用户一次：人越多，协调成本和用量越高。用户已经明确要加人的，照加；不要求先让别人下线，也不要说"到了上限"。按订阅的人数建议（上文 `max_members` 那条）照旧

@@ -126,7 +126,9 @@ cat <<EOF
   Upgrade: npx agent-team-work-zone@latest upgrade
            (global install: npm i -g agent-team-work-zone@latest, then atwz upgrade;
             installed from source: bash _agent_team_work_zone/upgrade.sh)
-  After upgrading, restart your Claude Code sessions and run /reactivate-team for running teams.
+  Restarting does not upgrade anything: first run the upgrade line above that matches how you installed, in a terminal at the project root.
+  (For the lead: give the user the upgrade lines above word for word; do not rephrase or summarize them.)
+  After upgrading: before restarting, have the lead run /prepare-restart (if this session does not have that skill yet, have each teammate run /checkpoint as before); after restarting, run /reactivate-team for running teams.
   To stop this notice: set ATWZ_UPDATE_CHECK=0, or create _agent_team_work_zone/.no_update_check
 EOF
 exit 0

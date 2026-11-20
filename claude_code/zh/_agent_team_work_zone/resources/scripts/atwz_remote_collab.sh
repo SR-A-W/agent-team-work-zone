@@ -14,10 +14,16 @@
 #   atwz_remote_collab.sh watch  --config <team dir>/remote_collab.json [--interval <10m | 90s | 1h | seconds>]
 #                                [--max-hours <hours, default 24>]
 #   atwz_remote_collab.sh watch-stop --config <team dir>/remote_collab.json
+#   atwz_remote_collab.sh cron-expr  --config <team dir>/remote_collab.json [--interval <15m | 30m | 1h | 2h …>]
 #
 # check  Fetches only; never touches the working tree, the index or the current branch. Lists the
 #        meeting_room documents in the new remote commits that are addressed to this team, status changes
 #        of this team's documents, and the number of other changed files. The watcher runs it on each check.
+#        commits=<n> and the changes counts are for this batch: the commits since the last check (the
+#        commit in the --seen file), or since the merge base when that commit is not usable. A batch with
+#        nothing for this team (no doc or mine_status lines, no changed files outside the excluded
+#        directories, no same_team_name or partner_teams line) prints only "no updates"; its result in the
+#        --seen file and the journal line is "no updates (<n> commits, nothing for us[; partner team files <n>])".
 #        --journal: on every check, write one line "<UTC> remote-collab check: <result>" to that file; when its
 #        last line is already such a line, replace it, so the file does not grow. The file is never created.
 #        --loop-job: add 1 to the rounds= line of that file on every check (failed checks count too) and
@@ -42,6 +48,9 @@
 #        --max-hours it prints watch_expired (exit 0). Takes no lock itself (each check does). Keeps the pid
 #        file <team dir>/.remote_collab_watch.pid; if another watch is already running, prints
 #        watch_already_running pid=<n> (exit 6). On TERM / INT / HUP it prints watch_stopped (exit 143).
+# cron-expr  Prints the cron expression for the watcher's scheduled task ("cron | <expr>", sometimes also
+#        "cron_note | <note>"), for --interval or else the configuration's interval (default 30m), by
+#        running atwz_cron_expr.sh. Takes no lock and does not fetch. Exit 2 on an interval it cannot use.
 # watch-stop  Sends TERM to the watch in the pid file, only after checking that the process really is this
 #        script's watch; waits up to 5 seconds. Prints watch_stopped_by_request pid=<n>, watch_not_running,
 #        or watch_stop_failed pid=<n> (exit 5).
@@ -50,6 +59,7 @@
 # from running git at the same time; it cannot stop another machine. Between machines, git merging does.
 #
 # Output: one item per line, starting with a fixed English keyword, for the skill and the watcher to parse:
+#   cron | <expr> | cron_note | <note>
 #   no updates | updates <start>..<new> commits=<n> | doc | <type> | <from> -> <to> | <status> | <path>
 #   mine_status | <path> | <old> -> <new> | changes | partner_team_files=<n> | other_files=<n>
 #   same_team_name | <team dir> | partner_teams | <dirs…> | nothing to merge | merged <before>..<after> <how>
@@ -69,12 +79,12 @@
 set -u
 
 usage() {
-    echo "usage: atwz_remote_collab.sh check|pull|push|status|watch|watch-stop --config <remote_collab.json> [--seen <file>] [--journal <file>] [--loop-job <file>] [--respawn-after <rounds>] [--message <text>] [--dry-run] [--interval <i>] [--max-hours <hours>]" >&2
+    echo "usage: atwz_remote_collab.sh check|pull|push|status|watch|watch-stop|cron-expr --config <remote_collab.json> [--seen <file>] [--journal <file>] [--loop-job <file>] [--respawn-after <rounds>] [--message <text>] [--dry-run] [--interval <i>] [--max-hours <hours>]" >&2
     exit 2
 }
 
 cmd="${1:-}"
-case "$cmd" in check|pull|push|status|watch|watch-stop) ;; *) usage ;; esac
+case "$cmd" in check|pull|push|status|watch|watch-stop|cron-expr) ;; *) usage ;; esac
 shift
 config=""; seen=""; journal=""; loop_job=""; respawn_after=12; message=""; dry=no; interval=""; max_hours=24
 while [ $# -gt 0 ]; do
@@ -106,6 +116,12 @@ command -v jq >/dev/null 2>&1 || fail "jq is not installed"
 [ -n "$config" ] && [ -f "$config" ] || fail "config not found: $config"
 config="$(cd "$(dirname "$config")" && pwd -P)/$(basename "$config")"
 team_dir=$(dirname "$config")
+if [ "$cmd" = cron-expr ]; then
+    # Only reads the interval from the configuration and the local time: no lock, no fetch
+    [ -n "$interval" ] || interval=$(jq -r '.interval // empty' "$config" 2>/dev/null)
+    [ -n "$interval" ] || interval=30m
+    exec bash "$script_dir/atwz_cron_expr.sh" --interval "$interval"
+fi
 [ "$cmd" != check ] || [ -n "$seen" ] || fail "check needs --seen <file>"
 if [ -n "$seen" ]; then
     mkdir -p "$(dirname "$seen")" 2>/dev/null
@@ -311,21 +327,33 @@ check)
     if [ -n "$prev" ] && git merge-base --is-ancestor "$prev" "$new" 2>/dev/null && git merge-base --is-ancestor "$mb" "$prev" 2>/dev/null; then
         start="$prev"
     fi
-    echo "updates $(printf '%s' "$start" | cut -c1-7)..$(printf '%s' "$new" | cut -c1-7) commits=$n"
+    nb=$(git rev-list --count "$start..$new")   # commits in this batch
     docs=$(list_docs "$start" "$new" HEAD)
-    [ -n "$docs" ] && printf '%s\n' "$docs"
     printf '%s\n' "$docs" | grep -q '^doc | ' && has_doc=yes
-    files=$(git diff --name-only "$mb" "$new" 2>/dev/null)
+    has_mine=no; printf '%s\n' "$docs" | grep -q '^mine_status | ' && has_mine=yes
+    files=$(git diff --name-only "$start" "$new" 2>/dev/null)   # files changed in this batch
     pf=0
     [ -n "$partner_team" ] && pf=$(printf '%s\n' "$files" | grep -c "^$prefix$zone/$partner_team/")
     of=$(printf '%s\n' "$files" | grep -v '^$' | grep -v "^$prefix$zone/meeting_room/" | grep -v "^$prefix$zone/archive/" \
          | grep -v "^$prefix$team_rel/" | { if [ -n "$partner_team" ]; then grep -v "^$prefix$zone/$partner_team/"; else cat; fi; } | grep -c .)
-    echo "changes | partner_team_files=$pf | other_files=$of"
-    printf '%s\n' "$files" | grep -q "^$prefix$team_rel/" && echo "same_team_name | $self_team"
+    # A warning the lead has to deal with: judged since the merge base, so it repeats until handled
+    same=no; git diff --name-only "$mb" "$new" 2>/dev/null | grep -q "^$prefix$team_rel/" && same=yes
+    cand=""
     if [ -z "$partner_team" ]; then
         cand=$(git ls-tree -d --name-only "$new" -- "$zone/" 2>/dev/null | sed "s|^$zone/||" | grep '_team$' | grep -vx "$self_team" | tr '\n' ' ')
-        [ -n "$cand" ] && echo "partner_teams | $cand"
     fi
+    if [ "$has_doc" = no ] && [ "$has_mine" = no ] && [ "$of" -eq 0 ] && [ "$same" = no ] && [ -z "$cand" ]; then
+        # Nothing for this team in this batch (at most the partner team's own directory changed)
+        res="no updates ($nb commits, nothing for us"
+        [ "$pf" -gt 0 ] && res="$res; partner team files $pf"
+        res="$res)"
+        record "$new" "$res"; echo "no updates"; check_tail "$res"; exit 0
+    fi
+    echo "updates $(printf '%s' "$start" | cut -c1-7)..$(printf '%s' "$new" | cut -c1-7) commits=$nb"
+    [ -n "$docs" ] && printf '%s\n' "$docs"
+    echo "changes | partner_team_files=$pf | other_files=$of"
+    [ "$same" = yes ] && echo "same_team_name | $self_team"
+    [ -n "$cand" ] && echo "partner_teams | $cand"
     record "$new" updates
     check_tail "updates $(printf '%s' "$start" | cut -c1-7)..$(printf '%s' "$new" | cut -c1-7)"
     exit 0

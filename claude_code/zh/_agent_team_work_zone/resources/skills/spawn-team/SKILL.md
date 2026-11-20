@@ -76,7 +76,7 @@ mode: interactive
 - **角色原型**（`resources/role_archetypes/`）：coding (3) + config (2) + infra (2) + analysis (2)
 - **本 team 已有的自定义 teammate**（`<SELF>_team/teammates/*.md`）：Tier 2 存档
 
-根据 Phase 2 的分解结果，**组成 3~5 人的 team**（快速模式下下限为 2 人；**最多 5 人**——更多会导致协调成本暴涨；如果必须超过 5，明确说明理由）。
+根据 Phase 2 的分解结果，**建议组成 3~5 人的 team**（快速模式下下限为 2 人）。可以超过 5 人：Claude Code 对成员数没有硬上限，只是人越多，协调成本和用量越高；超过时在提案里向用户说明一次即可，不要拒绝，也不要求先让别人下线。按订阅的建议人数（下文 `max_members` 那条）照旧。
 
 **按订阅的人数上限**：`model_policy.json` 有 `max_members` 时，阵容（含已有成员）超过它，就在 Phase 5 向用户说明"按你的订阅，建议最多 <n> 名成员，人多了额度用得快"，请用户确认；用户确认就照做，不硬性拒绝。
 
@@ -93,7 +93,7 @@ mode: interactive
   - 完全原创的 inline persona
 - **模型选择**：默认读本团队的 `<SELF>_team/model_policy.json` 的 `member_model`；没有这个文件（老团队）就用 `sonnet`。可选值：`haiku`（快/便宜，适合机械的轮询、小修改）/ `sonnet`（适合大多数编码/评审）/ `opus`（贵，适合需要深度推理的架构设计）/ `fable`（只在用户点名时用；先提醒用户：成员会话用 Fable 可能要按量付费，那时会弹同意提示，5 分钟无人应答这一回合就作废，成员会卡住）。用户在对话里点名的永远优先。**不传 `effort`**：它对成员不起作用，成员的思考强度跟着 lead 当前的会话
 - **plan-mode gating**：YES 则 teammate 进入 read-only plan mode 先提方案待 lead approve 再实施；NO 则直接执行
-- **作用域**：具体可以碰哪些文件/目录；**禁区**列表
+- **作用域**：具体可以碰哪些文件/目录（默认都在项目根目录内，见守则第 7 条）；**禁区**列表
 - **交付物**：这个 teammate 结束时要产出什么（代码 / 报告 / 配置 / 测试结果 ...）
 
 ### Plan-mode gating 的决策原则
@@ -171,6 +171,7 @@ date -u +%Y-%m-%dT%H:%M:%SZ > <project_root>/_agent_team_work_zone/<SELF>_team/t
 目标：<具体任务描述>
 作用域：<可以操作的文件/目录>
 禁区：<绝对不能动的文件/目录>
+边界：只在 <project_root> 里写文件，临时文件最多放到 /tmp 或 Claude Code 给本会话的临时目录；要写到项目外或读用户没指名的项目外文件，先问 lead。
 交付物：<完成时需要产出什么>
 Plan-mode gating：<是/否；若是，说明批准标准>
 
@@ -401,7 +402,7 @@ lineup:
 ## 注意事项
 
 - **Rule 12 贯穿全程**：lead 不做动手工作；复杂任务必须组建 team 而不是一个人扛
-- **最多 5 人**：超过会显著增加 coordination 开销
+- **建议 3~5 人，不是上限**：Claude Code 不限制成员数；人多协调成本和用量都上升，超过 5 人向用户说明一次即可；按订阅的建议人数（`max_members`）那条照旧
 - **对话是黑盒**：用户只用自然语言和 lead 交互，`/spawn-team` 被 agent 自主调起，用户不需要记命令
 - **Team recipe 是可复用资产**：下次遇到类似任务，lead 可以先查 `team_recipes/` 找类似案例
 - **Agent 工具必须带 `name`（`<slug>-<role>`）**：缺 `name` 就只是普通 subagent，无法参与 team 协作；`team_name` 在 CC ≥2.1.178 已被忽略、不要传。Phase 5 用户同意 = 最终授权，直接调用，不二次确认
