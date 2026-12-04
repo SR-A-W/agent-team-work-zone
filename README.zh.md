@@ -101,6 +101,8 @@ Agent Team Work Zone 把这些 agent 当作**真实的员工**来对待。在这
 
 ### 2. 安装到你的项目
 
+> ⚠ 不要装在 home 目录里（Linux、macOS、Windows 都一样）：那样项目级的 `.claude/` 就是用户级的 `~/.claude/`，框架的设置和 hooks 会作用于这台机器上的每一个 Claude Code session。没有具体项目时，新建一个目录（例如 `~/my-team`）装在那里。
+
 #### 方式一：npm（推荐）
 
 在你的项目目录下（目录须已存在）：
@@ -141,7 +143,7 @@ bash _agent_team_work_zone/install.sh
 > - 工位（每个 agent 在 work zone 里的目录）路径从项目根目录解析，checkpoint 和唤回（`/reactivate-team`）会去错的地方找；
 > - teammate 从 lead 当前所在的目录启动——lead 在错的目录里运行（或它的 shell 切到了某个子目录），派生出的 teammate 也从那里启动，相对路径随之失效。
 >
-> 所以：先 `cd /path/to/your/project`，再运行 `claude`。把 home 目录本身当作项目也可以——只要 `_agent_team_work_zone/` 就在 home 目录下，并且在那里启动 Claude。但我们依然强烈推荐：在项目目录下使用该项目专有的 agent team work zone，并为它单独启动一个 Claude Code session。
+> 所以：先 `cd /path/to/your/project`，再运行 `claude`。我们强烈推荐：每个项目在自己的目录下使用自己的 agent team work zone，并为它单独启动一个 Claude Code session。
 
 ### 3. 安装程序做了什么
 
@@ -231,7 +233,7 @@ npx agent-team-work-zone@latest upgrade
 - 只更新框架自身的文件，并刷新 `.claude/` 里的 skills 和 hooks。agent 的工作内容不受影响：它们的 checkpoint、工作日志和待办，meeting room 里的文档，团队登记表和 `settings.conf` 都保持原样。（框架在每个 agent 的 README 里维护的那段守则会更新。）
 - 升级到新的大版本时会要求你确认。没有终端时加 `--yes`（用 `upgrade.sh` 时设置 `ATWZ_ASSUME_YES=1`）。
 - 升级不会再问安装时的那些问题：成员显示方式和 Auto 权限模式保持现有设置，也不会追加可选的 `CLAUDE.md` 段落。
-- **每次升级之后都要重启：重启之前先让 lead 运行 `/prepare-restart`；重启之后对每个正在运行的团队执行 `/reactivate-team`。** 已经在运行的会话和成员，可能仍在用启动时加载的旧版 skill：我们实际遇到过，升级之后正在运行的成员仍照旧版 `/checkpoint` 的步骤执行，直到重新启动才改过来。
+- **每次升级之后都要重启：重启之前先告诉 lead 你要重启，等它说可以了再重启；重启之后，对每个正在运行的团队执行 `/reactivate-team`。** 已经在运行的会话和成员，可能仍在用启动时加载的旧版 skill：我们实际遇到过，升级之后正在运行的成员仍照旧版 `/checkpoint` 的步骤执行，直到重新启动才改过来。
 
 在你的项目里启动 Claude Code 会话时，如果已有更新的版本发布，会显示一条简短提示，附带上面的命令。版本查询在后台进行，每天最多一次，不会拖慢会话启动。查到新版本后，从下一次会话启动起开始提示，之后每次启动都会提示，直到你升级。查询失败时沿用上次查到的版本；如果从未查询成功过，就什么也不显示。要关闭这条提示：设置 `ATWZ_UPDATE_CHECK=0`，或创建文件 `_agent_team_work_zone/.no_update_check`（把它提交进仓库，就对项目里所有人关闭）。
 
@@ -255,7 +257,7 @@ bash _agent_team_work_zone/resources/scripts/bootstrap.sh --reconfigure   # 从�
 | Skill | 用途 |
 |---|---|
 | `/reactivate-team` | 在 resume 后从检查点恢复整个团队 |
-| `/prepare-restart` | 重启、升级或关机之前：让每个在线成员 checkpoint，逐个核对文件，全部通过才说可以重启 |
+| `/prepare-restart`（lead 自己调用，你不用输入） | 你说要重启、升级或关机时，lead 先让每个在线成员 checkpoint，逐个核对文件，全部通过才说可以重启 |
 | `/check-inbox` | 处理发给该 agent 的 meeting room / roundtable 消息 |
 | `/quickstart` | 一条命令组建第一支团队：看项目、定阵容、派生成员，并提议第一个小任务（第一次使用推荐） |
 | `/onboard` | 为新 agent 创建扁平工位或 team lead 工位，自己定角色（熟悉以后用） |

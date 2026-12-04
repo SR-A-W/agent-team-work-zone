@@ -38,3 +38,8 @@
 # 改写 VERSION 或 settings.conf 时被中断而留下的临时文件。
 /.VERSION.??????
 /settings.conf.??????
+# 升级中断或部分失败时留下的 resources/、docs/ 临时副本（下次升级会删掉）。
+/.resources.old.*/
+/.resources.new.*/
+/.docs.old.*/
+/.docs.new.*/

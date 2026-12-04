@@ -91,7 +91,15 @@ Bootstrap will:
 > - workstation (each agent's folder in the work zone) paths are resolved from the project root, so checkpoints and reactivation (`/reactivate-team`) look in the wrong place;
 > - teammates start in the lead's current directory — if the lead runs in the wrong directory (or its shell has moved into a subdirectory), its teammates start there too and their relative paths fail.
 >
-> So: `cd /path/to/your/project`, then run `claude`. Using your home directory *as* the project is fine, as long as `_agent_team_work_zone/` is directly inside it and you start Claude there. We still strongly recommend a project-specific agent team work zone inside the project directory, with its own separate Claude Code session.
+> So: `cd /path/to/your/project`, then run `claude`. We strongly recommend a project-specific agent team work zone inside each project directory, with its own separate Claude Code session.
+>
+> **We strongly recommend not installing agent-team-work-zone in your home directory** (on Linux, macOS and Windows alike). When the project root is your home directory:
+> - the project-level `.claude/` and the user-level `~/.claude/` are the same directory. The project settings the installer writes (the switch that turns on agent teams, and hooks on three events), its skills and its agent definitions all land in your user-level files and apply to every Claude Code session on the machine; in projects without the work zone those hooks cannot find their scripts and fail. Your personal skills and agents with the same name as the framework's (for example `checkpoint` or `reviewer`) are replaced by the framework's versions with no backup; your own hooks on those three events are replaced too (`settings.json` is backed up first).
+> - the `CLAUDE.md` the installer writes in the project root becomes `~/CLAUDE.md`. Claude Code reads CLAUDE.md files from the start directory upward, so every project under your home directory reads it.
+> - `_agent_team_work_zone/` sits at the top level of your home directory, so any Claude Code session started in your home directory (for example right after logging in to a server) treats the whole home directory as this project and loads the team settings.
+> - tracking the work zone in git (see the next section) means a git repository rooted at your home directory; every file under home that is not in another repository falls inside it.
+>
+> If you need a team for no particular project, make a directory such as `~/my-team`, install there, and start Claude there. The installer refuses a home-directory target and stops; if you really must install there, re-run it with `--allow-home` (or set `ATWZ_ALLOW_HOME=1`).
 
 #### Track `_agent_team_work_zone/` in git (strongly recommended)
 
@@ -253,7 +261,7 @@ Will:
 
 #### Before restarting a session or upgrading
 
-First tell the team lead "prepare to restart", or type `/prepare-restart`, and close the session only after it says you can restart. It has every online teammate checkpoint and checks each file; if someone does not confirm in time, it tells you who and what the situation is, and you decide whether to wait a little longer or restart now. After the restart, run `/reactivate-team`.
+Before restarting, tell the team lead "prepare to restart" (or "I'm about to upgrade / shut down") and close the session only after it says you can. It has every online teammate checkpoint and checks each file; if someone does not confirm in time, it tells you who and what the situation is, and you decide whether to wait a little longer or restart now. After the restart, run `/reactivate-team`.
 
 #### Handing off tasks to another agent
 
@@ -318,6 +326,17 @@ User: Agreed
 |---|---|---|
 | Top-level `meeting_room/` | Cross-workstation / cross-team / global announcements | `from: Architect` (capitalized) |
 | Intra-team `<team>/roundtable/` | Team-internal lead ↔ teammate, tracker reports | `from: architect_team/tracker` (lowercase with slash) + `kind` field |
+
+### Registered teammates, temporary teammates, subagents
+
+| | Registered teammate | Temporary teammate | Subagent |
+|---|---|---|---|
+| How it is made | Spawned by `/spawn-team`, `/add-teammate` or `/reactivate-team`; has a workstation and a registry entry | The lead calls Agent with `name`; no workstation, not in the registry | Agent called without `name` |
+| Pane | A pane in split-pane mode; in the agent panel in in-process mode | Same as a registered teammate | No pane; agent panel only |
+| How it ends | Goes idle after each turn and stays until stopped or the session ends | Same: it does not end when its task is done; the lead stops it with `TaskStop` | Returns its result and ends |
+| After a restart | `/reactivate-team` restores it from its workstation files | Not restored; anything not written to disk is lost | Not restored |
+
+Claude Code calls both of the first two 'teammates'. If you see a new pane that was never registered, it is most likely a temporary teammate the lead started, not a restored team.
 
 ### Tracker — scheduled monitoring of long-running tasks
 
@@ -431,9 +450,9 @@ jq '.members[] | {name, tmuxPaneId, backendType}' \
 
 ### Which model teammates use
 
-When a team is built (`/quickstart` or `/onboard`), your subscription tier is detected first. It decides the default teammate model and the maximum number of teammates, written to `model_policy.json` in the team directory. This keeps a new team from using up your usage limits right away.
+When a team is built (`/quickstart` or `/onboard`), your subscription tier is detected first. It decides the default teammate model and the suggested team size (only a suggestion), written to `model_policy.json` in the team directory. This keeps a new team from using up your usage limits right away.
 
-| Your plan | Teammate model | Max teammates | Model suggested for you (the team lead) | Suggested effort |
+| Your plan | Teammate model | Suggested team size | Model suggested for you (the team lead) | Suggested effort |
 |---|---|---|---|---|
 | Pro | haiku | 2 | sonnet | medium |
 | Max 5x | sonnet | 4 | opus | medium |
@@ -444,7 +463,7 @@ When a team is built (`/quickstart` or `/onboard`), your subscription tier is de
 
 - **Teammates use your session's effort level**: a teammate's effort level cannot be set on its own at spawn (in-process and split-pane alike), so effort is only a suggestion for you.
 - `/quickstart` does not ask; it uses this table. `/onboard` asks, and also offers a conservative plan that uses less: on Pro the model stays and your effort goes down to low; on Max 5x and Team / Enterprise, teammates on haiku and you on sonnet with low effort; on Max 20x, teammates on sonnet and your effort at medium. You can also choose your own values.
-- The team size limit is a suggestion: when a new teammate would go over it, the team lead tells you and asks you to confirm; it does not refuse.
+- The suggested team size is only a suggestion: when a new teammate would go over it, the team lead tells you and asks you to confirm; it does not refuse.
 - Teammates do not use fable by default: a teammate session on Fable may need pay-as-you-go usage, which shows a consent prompt; with no answer in 5 minutes the turn is dropped and the teammate is stuck. If you name fable for a teammate, that is done, after the team lead mentions this risk.
 - How the tier is detected: from the login method and subscription type that `claude auth status` reports; telling Max 5x from Max 20x needs one undocumented Claude Code internal field, and when it cannot be read, Max 5x is assumed.
 - **How to switch a teammate's model**: tell the team lead in one sentence, for example "switch <teammate name> to opus" or "use sonnet for future teammates". It has the teammate save its progress first and then restarts it on the new model; its work records are kept. Naming one teammate changes only that one; "future teammates" or "all teammates" also changes `model_policy.json`.

@@ -33,6 +33,10 @@ set -u
 
 SELF="$0"
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
+# Windows path forms (C:\a\b, C:/a/b → /c/a/b): atwz_platform.sh, if present. The fallback is defined first,
+# so loading the file replaces it and a copy without the file still works.
+atwz_path() { printf '%s\n' "$1"; }
+[ -f "$SCRIPT_DIR/atwz_platform.sh" ] && . "$SCRIPT_DIR/atwz_platform.sh"
 P="checkpoint git:"
 
 say() { echo "$P $*"; }
@@ -73,7 +77,7 @@ write_mode() { # write_mode <conf> <mode>  — keeps other lines and comments
 
 # ---- workstation path → zone/team/name/ref ----
 parse_ws() { # sets WS ZONE TEAM NAME REF CONF MODE; returns 1 (after printing) if unusable
-    WS="${1:-}"
+    WS=$(atwz_path "${1:-}")
     case "$WS" in
         /*) ;;
         *) say "skipped: workstation path must be absolute"; return 1 ;;
@@ -162,8 +166,11 @@ save_snapshot() {
 # ---- save: commit (runs inside the lock via the internal _commit subcommand) ----
 commit_locked() {
     local gd f err untracked=() deleted=() short branch extra=""
-    gd=$(git -C "$WS" rev-parse --git-dir 2>/dev/null)
-    case "$gd" in /*) ;; *) gd="$WS/$gd" ;; esac
+    # --absolute-git-dir (git >= 2.13) also gives an absolute path on Windows, where --git-dir can return C:/… and fail the "/*" test
+    gd=$(git -C "$WS" rev-parse --absolute-git-dir 2>/dev/null) || {
+        gd=$(git -C "$WS" rev-parse --git-dir 2>/dev/null)
+        case "$gd" in /*) ;; *) gd="$WS/$gd" ;; esac
+    }
     if git -C "$WS" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 \
        || git -C "$WS" rev-parse -q --verify REBASE_HEAD >/dev/null 2>&1 \
        || git -C "$WS" rev-parse -q --verify CHERRY_PICK_HEAD >/dev/null 2>&1 \

@@ -41,7 +41,7 @@ allowed-tools: Read Write Edit Glob Grep
 ```
 ## 新 teammate 提案
 
-- **name**: <slug>-<role>（**必须** `<slug>-<role>` 格式：slug = 本 team 工位名去 `_team`、单 token 无连字符；role 可含连字符。例 `architect-reviewer`。全局唯一）
+- **name**: <slug>-<role>（**必须** `<slug>-<role>` 格式：slug = 本 team 工位名去 `_team`、单 token 无连字符；role 可含连字符。例 `architect-reviewer`。全局唯一）（这条格式只约束登记成员；不入登记表的临时成员用 `<slug>-tmp-<任务>`，不走本 skill。登记成员的 name 里不得出现 `-tmp-`，这一段保留给临时成员。）（登记成员：有工位、在登记表里；临时成员：传了 `name` 的 Agent 调用，没有工位、不在登记表里；子代理：不传 `name` 的调用。前两种在 Claude Code 里都叫 teammate。）
 - **角色来源**: <subagent 名 / role_archetype 路径 / 原创>
 - **模型**: <haiku / sonnet / opus / fable>（默认取本团队 `model_policy.json` 的 `member_model`，没有这个文件就用 sonnet；用户点名的优先；`fable` 只在用户点名时用，先提醒用户：成员会话用 Fable 可能要按量付费，那时会弹同意提示，5 分钟无人应答这一回合就作废，成员会卡住）
 - **Plan-mode gating**: <YES / NO>
@@ -54,7 +54,7 @@ allowed-tools: Read Write Edit Glob Grep
 你同意加入这个 teammate 吗？
 ```
 
-**按订阅的人数上限**：`model_policy.json` 有 `max_members`，且加上这个人后成员数超过它时，在提案里多说一句"按你的订阅，建议最多 <n> 名成员，人多了额度用得快"，请用户确认；用户确认就照做，不硬性拒绝。
+**按订阅的建议人数**：`model_policy.json` 有 `max_members`，且加上这个人后成员数超过它时，在提案里多说一句"按你的订阅，建议最多 <n> 名成员，人多了额度用得快"，请用户确认；用户确认就照做，不硬性拒绝。
 
 等用户明确同意后进入 Phase 4。
 
@@ -63,6 +63,8 @@ allowed-tools: Read Write Edit Glob Grep
 ### 4a. 创建 teammate 工位目录 + 5 个骨架文件
 
 路径：`_agent_team_work_zone/<SELF>_team/teammates/<teammate-name>/`
+
+**先看工位是否已存在**（例如登记项删了、工位还在，现在又加回来）：先记下 `revived_count` 该写几（`revived_count` 只在成员工位下的 working-context.md 是一份真的 checkpoint 时才加 1；真的 checkpoint 指文件里有一行以 `_Last updated:` 开头（派生前建的骨架占位文件没有这一行）。所以工位里已有真的 checkpoint → 写 1，否则写 0），再做下面的事。工位已存在时，已有的文件一个都不覆盖，只创建缺的那几个——这样它原来的 checkpoint 和 README 里的角色定义都保留。
 
 创建 5 个文件（Rule 13 规定的 teammate 自维护 5 文件）：
 
@@ -91,7 +93,7 @@ allowed-tools: Read Write Edit Glob Grep
   "plan_mode_gating": <true|false>,
   "scope": "<作用域简述>",
   "spawned_at": "<ISO8601 当前时间>",
-  "revived_count": 0,
+  "revived_count": 0,   // 4a 开头记下的值：工位里已有真的 checkpoint 时写 1
   "status": "active"
 }
 ```
@@ -100,13 +102,14 @@ allowed-tools: Read Write Edit Glob Grep
 
 jq 示例（如果可用）——**带校验的原子写入**：`jq --argjson` 自动转义（杜绝自由文本里的 ASCII 引号破坏 JSON）+ self-gen UTC 时间戳，写临时文件 → `jq empty` 解析校验 → 备份 `.bak` → 原子 `mv`；任一步失败即不落盘、保留原文件。**不要手写/手改 JSON**。
 ```bash
+_root='<项目根>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # Windows 上用安装程序放的 jq.exe；<项目根> 填包含 _agent_team_work_zone/ 的目录的绝对路径，原样粘贴（反斜杠写法也可以）
 info=_agent_team_work_zone/<SELF>_team/TEAMMATE_INFO.json
 # 临时文件建在注册表旁边（mv 是原子的，也不与别人共用 /tmp 下的同名文件），并用 cp -p 先复制一份，让注册表保持原有的文件权限
 tmp="$(mktemp "$(dirname "$info")/.info.XXXXXX")" && cp -p "$info" "$tmp" \
   && jq --argjson entry '<json 对象>' --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
    '.active_teammates += [$entry] | .updated_at = $ts' \
-   "$info" > "$tmp" \
-  && jq empty "$tmp" \
+   < "$info" > "$tmp" \
+  && jq empty < "$tmp" \
   && cp "$info" "$info.bak" \
   && mv "$tmp" "$info" || rm -f "$tmp"
 ```
@@ -120,7 +123,7 @@ tmp="$(mktemp "$(dirname "$info")/.info.XXXXXX")" && cp -p "$info" "$tmp" \
 
 <昵称>（模型：<model>）
 新 teammate 的第 0 步——读任何文件之前，先记录"我已启动"：
-date -u +%Y-%m-%dT%H:%M:%SZ > <project_root>/_agent_team_work_zone/<SELF>_team/teammates/<昵称>/.started
+date -u +%Y-%m-%dT%H:%M:%SZ > "<project_root>/_agent_team_work_zone/<SELF>_team/teammates/<昵称>/.started"
 （lead 靠它区分"根本没启动"和"正在忙"。只在这里写，每次 spawn 写一次。写失败也继续，
 但在就绪回执末尾加上 " .started write FAILED: <错误信息>"。）
 角色定义：<引用或填入内容>
@@ -131,6 +134,7 @@ Plan-mode gating: <YES/NO + 批准标准>
 你的工位在 <project_root>/_agent_team_work_zone/<SELF>_team/teammates/<昵称>/（README/working-context/
 completed/TODO/commitments 5 个文件已由 lead 初始化）。按 Rule 13 维护它：进入 idle 前、
 收到 checkpoint 提醒时、任务完成后调用 /checkpoint 更新 working-context.md。
+[仅当 4a 开头发现工位里已有真的 checkpoint 时加这一句：你的工位里已有上一次的 checkpoint。开始前先读 working-context.md：Part A 全读，Part B 读最近的条目。Part B 如果写着较早的条目已经移到 working-context.archive.md，现在不要读那个文件；只有需要查以前的某个决定时，再按日期去找。]
 
 它的产出写到 <project_root>/_agent_team_work_zone/<SELF>_team/roundtable/，和其他 teammate 通过 mailbox 协作；给 lead 发消息用 SendMessage，收件人写 `team-lead`。
 
@@ -182,7 +186,7 @@ completed/TODO/commitments 5 个文件已由 lead 初始化）。按 Rule 13 维
 
 **spawn 之后——回执（处理方式同 `/spawn-team` 6e）**：本次 spawn 时间即你在 spawn **之前**立刻记下的时间，精确到秒（例如 `date -u +%s`；与 `.started` 的 mtime `stat -c %Y` 比较）；等待 `Ready. Model: <name>, ID: <id>`。
 - **模型核对**：把 ID 写进新条目的 `model_resolved`（可选字段；按 4b 的带校验 jq 写入，在匹配条目上加 `| .model_resolved = $mid`）。与登记表 `model` 及 README 的模型行比对（别名 `haiku`/`sonnet`/`opus`/`fable` 只要 ID 包含它即一致；具体 ID 须完全相等）；不一致就向用户**标出**，两边都不改。`Model: not stated` → 不写该字段，汇报"模型未确认"。这是交叉核对，不是保证。
-- **约 10 分钟仍无回执**：(1) 尽力而为的 tmux 读屏（在 `~/.claude/teams/<当前 session 级 team>/config.json` 找 `tmuxPaneId` → `tmux capture-pane -p -t <id>`；这些是 Claude Code 内部实现——任何一步失败都跳到 (2)，查找失败绝不当作证据）；屏上是确认界面 → 请用户到那里确认。(2) `teammates/<name>/.started` 不存在或早于本次 spawn 时间 → 根本没启动（或第 0 步写文件失败）；晚于但没回执 → 已在工作（消息只在它的回合结束时送达），继续等或查它的产物。(3) 把可能原因告诉用户；**绝不自动重派**。完整流程见 `/reactivate-team` Step 3.3。
+- **约 10 分钟仍无回执**：(1) 尽力而为的 tmux 读屏（Windows 上没有 tmux，跳过这一项）（在 `~/.claude/teams/<当前 session 级 team>/config.json` 找 `tmuxPaneId` → `tmux capture-pane -p -t <id>`；这些是 Claude Code 内部实现——任何一步失败都跳到 (2)，查找失败绝不当作证据）；屏上是确认界面 → 请用户到那里确认。(2) `teammates/<name>/.started` 不存在或早于本次 spawn 时间 → 根本没启动（或第 0 步写文件失败）；晚于但没回执 → 已在工作（消息只在它的回合结束时送达），继续等或查它的产物。(3) 把可能原因告诉用户；**绝不自动重派**。完整流程见 `/reactivate-team` Step 3.3。
 
 ## 注意事项
 

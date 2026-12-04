@@ -2,7 +2,7 @@
 
 > 人类阅读文档。**不是** runtime 依赖——`/quickstart`、`/onboard`、`/spawn-team`、`/add-teammate` 直接 inline 各自使用的 JSON 结构，不 Read 本文件。末尾"给 lead 的建议怎么写"一节的规则由 `resources/scripts/atwz_detect_tier.sh` 实现；改规则要同时改脚本。
 
-本文件记录一个团队的成员**默认**用什么模型、最多几名成员，以及给 lead 的模型和思考强度建议。它按用户的订阅档位定下来，免得一上来就把额度用光。每个 team 工位一份。
+本文件记录一个团队的成员**默认**用什么模型、建议人数（建议最多几名成员，不是硬性上限），以及给 lead 的模型和思考强度建议。它按用户的订阅档位定下来，免得一上来就把额度用光。每个 team 工位一份。
 
 成员的思考强度跟着 lead 当前的会话：Agent 工具的 `effort` 参数对团队成员不起作用（同进程和分窗格都一样），所以本文件不记成员的思考强度，只记对 lead 的建议。
 
@@ -20,7 +20,7 @@ _agent_team_work_zone/<team_name>/model_policy.json
 |---|---|---|
 | `/quickstart` | ✅ 建团队时判断订阅档位，按默认方案写入（不问用户） | ✅ 续做时读 |
 | `/onboard`（Team Lead 工位） | ✅ 判断订阅档位，向用户展示默认 / 保守 / 自己指定三种，按用户的选择写入 | - |
-| `/spawn-team`、`/add-teammate` | - | ✅ 阵容提案里成员模型的默认值，以及人数上限 |
+| `/spawn-team`、`/add-teammate` | - | ✅ 阵容提案里成员模型的默认值，以及建议人数 |
 | `/reactivate-team` | - | **不读**：重新派生只按登记表 |
 | lead（用户要求"以后的成员 / 所有成员换成 …"或"思考强度调到 …"时） | ✅ 改 `member_model` 或 `lead_effort_suggested`，`choice` 改为 `custom` | - |
 | teammate | **不写** | - |
@@ -54,7 +54,7 @@ _agent_team_work_zone/<team_name>/model_policy.json
 | `tier_source` | string | 判断所依据的字段名和取值。**不写**邮箱、组织名、账户编号、令牌 |
 | `choice` | string | `default` / `conservative` / `custom` |
 | `member_model` | string | `haiku` / `sonnet` / `opus`。**不允许 `fable`**：成员会话用 Fable 可能要按量付费，那时会弹同意提示，5 分钟无人应答这一回合就作废，成员会卡住。用户点名要某个成员用 `fable` 时照做，但只写进该成员的登记项，不写进这里 |
-| `max_members` | integer | 建议的成员人数上限。超过时向用户说明并请用户确认，不硬性拒绝。`/remote-collab` 的查看成员（`<slug>-remotewatch`，固定用 haiku）不计入 |
+| `max_members` | integer | 建议人数：建议最多几名成员。超过时向用户说明并请用户确认，不硬性拒绝。`/remote-collab` 的查看成员（`<slug>-remotewatch`，固定用 haiku）不计入 |
 | `lead_model_suggested` | string 或 null | 给 lead（用户当前会话）的模型建议。技能改不了 lead 的模型，只能在结束消息里建议；null 表示不建议。Max 20x 时结束消息按 `fable` 比较（额度足够，推荐 Fable） |
 | `lead_effort_suggested` | string 或 null | 给 lead 的思考强度建议：`low` / `medium` / `high`；之后派生或重新派生的成员会用 lead 当时的思考强度。null 表示不建议 |
 | `decided_by` | string | `quickstart (automatic)` / `onboard (user confirmed)` / `user request` |
@@ -74,7 +74,7 @@ _agent_team_work_zone/<team_name>/model_policy.json
 | `api` | `sonnet` | 5 | null | null |
 | `unknown` | `sonnet` | 5 | null | null |
 
-保守方案（只在 `/onboard` 里给；人数上限同默认方案）：
+保守方案（只在 `/onboard` 里给；建议人数同默认方案）：
 
 | `tier` | `member_model` | `lead_model_suggested` | `lead_effort_suggested` |
 |---|---|---|---|

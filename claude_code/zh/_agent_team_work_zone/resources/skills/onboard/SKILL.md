@@ -115,7 +115,7 @@ _agent_team_work_zone/<english_name>_team/
 ├── notes.md
 ├── TODO.md / ACTIVE_JOBS.md / COMPLETED_JOBS.md
 ├── TEAMMATE_INFO.json       ← Team 注册表（初始空 active_teammates）
-├── model_policy.json        ← 成员默认的模型、人数上限、给 lead 的建议（见下方"选定成员模型"）
+├── model_policy.json        ← 成员默认的模型、建议人数、给 lead 的建议（见下方"选定成员模型"）
 ├── roundtable/              ← 部门内部沟通
 │   └── README.md            ← 从项目模板或 meeting_room README 派生
 ├── archive/                 ← 部门内部归档
@@ -152,7 +152,7 @@ Schema 详见 `docs/teammate_info_schema.md`。Teammate **不写本文件的任�
 
    默认方案：
 
-   | `tier` | 成员模型 | 成员人数上限 | 给 lead 的模型建议 | 给 lead 的思考强度建议 |
+   | `tier` | 成员模型 | 建议人数 | 给 lead 的模型建议 | 给 lead 的思考强度建议 |
    |---|---|---|---|---|
    | `pro` | `haiku` | 2 | `sonnet` | `medium` |
    | `max_5x` | `sonnet` | 4 | `opus` | `medium` |
@@ -160,7 +160,7 @@ Schema 详见 `docs/teammate_info_schema.md`。Teammate **不写本文件的任�
    | `team` | `sonnet` | 4 | `opus` | `medium` |
    | `api` / `unknown` | `sonnet` | 5 | 不建议 | 不建议 |
 
-   保守方案（人数上限同默认方案）：
+   保守方案（建议人数同默认方案）：
 
    | `tier` | 成员模型 | 给 lead 的模型建议 | 给 lead 的思考强度建议 |
    |---|---|---|---|
@@ -194,17 +194,18 @@ Schema 详见 `docs/teammate_info_schema.md`。Teammate **不写本文件的任�
 4. 把结果写进 `_agent_team_work_zone/<english_name>_team/model_policy.json`（字段见 `docs/model_policy_schema.md`），带校验写入，不手改 JSON（任一步失败都删掉临时文件）：
 
    ```bash
+   _root='<项目根>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # Windows 上用安装程序放的 jq.exe；<项目根> 填包含 _agent_team_work_zone/ 的目录的绝对路径，原样粘贴（反斜杠写法也可以）
    policy=_agent_team_work_zone/<english_name>_team/model_policy.json
    ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
    tmp="$(mktemp "$(dirname "$policy")/.policy.XXXXXX")" \
      && jq -n --arg tier "<tier>" --arg src "<source>" --arg choice "<default|conservative|custom>" \
-          --arg mm "<成员模型>" --argjson max <人数上限> \
+          --arg mm "<成员模型>" --argjson max <建议人数> \
           --argjson lm '<"sonnet" / "opus" 或 null>' --argjson le '<"low" / "medium" / "high" 或 null>' --arg ts "$ts" '
         {schema_version: 1, tier: $tier, tier_source: $src, choice: $choice,
          member_model: $mm, max_members: $max,
          lead_model_suggested: $lm, lead_effort_suggested: $le,
          decided_by: "onboard (user confirmed)", detected_at: $ts, updated_at: $ts}' > "$tmp" \
-     && jq empty "$tmp" && mv "$tmp" "$policy" && chmod 644 "$policy" || rm -f "$tmp"
+     && jq empty < "$tmp" && mv "$tmp" "$policy" && chmod 644 "$policy" || rm -f "$tmp"
    ```
 
    `source` 只含字段名和取值；不要把 `claude auth status` 的原始输出写进任何文件或消息。之后 `/spawn-team` 的阵容提案按这个文件填默认模型，用户在阵容确认那一步还能改。
@@ -212,7 +213,7 @@ Schema 详见 `docs/teammate_info_schema.md`。Teammate **不写本文件的任�
 README.md 必须包含 Flat 版所有章节 **+** 以下 team lead 专属章节：
 
 - **Team 职责范围** — 这个 team 负责什么领域 / 典型任务类型 / 边界
-- **团队管理** — 使用 `/spawn-team`、`/evaluate-team`、`/add-teammate`、`/remove-teammate` 的指南；写明派生成员前读本团队的 `model_policy.json`，按里面的成员模型和人数上限提阵容
+- **团队管理** — 使用 `/spawn-team`、`/evaluate-team`、`/add-teammate`、`/remove-teammate` 的指南；写明派生成员前读本团队的 `model_policy.json`，按里面的成员模型和建议人数提阵容
 - **给成员换模型或思考强度** — 原文照写本文"快速模式"一节末尾的"给成员换模型或思考强度"一段（普通流程和快速模式都写）
 - **Context 保留原则**（即 rule 12）：
 
@@ -303,6 +304,7 @@ README.md 必须包含 Flat 版所有章节 **+** 以下 team lead 专属章节�
 2. 收到它的确认后，用 TaskStop 结束它的会话（`task_id` 填它的名字），做法和退路同 `/bench-teammate` Step 3。停掉后不要再给它发消息（会把它带着旧对话重新启动），紧接着做第 3 步。登记表里它的状态保持 `active`，不改成 `benched`。
 3. 把登记表里它的 `model` 改为目标模型（带校验的原子写入）：
    ```bash
+   _root='<项目根>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # Windows 上用安装程序放的 jq.exe；<项目根> 填包含 _agent_team_work_zone/ 的目录的绝对路径，原样粘贴（反斜杠写法也可以）
    name="<成员名>"
    model="opus"
    ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -310,8 +312,8 @@ README.md 必须包含 Flat 版所有章节 **+** 以下 team lead 专属章节�
    tmp="$(mktemp "$(dirname "$info")/.info.XXXXXX")" && cp -p "$info" "$tmp" \
      && jq --arg n "$name" --arg m "$model" --arg ts "$ts" '
      .active_teammates |= map(if .name == $n then .model = $m else . end) | .updated_at = $ts
-   ' "$info" > "$tmp" \
-     && jq empty "$tmp" \
+   ' < "$info" > "$tmp" \
+     && jq empty < "$tmp" \
      && cp "$info" "$info.bak" \
      && mv "$tmp" "$info" || rm -f "$tmp"
    ```
@@ -320,14 +322,15 @@ README.md 必须包含 Flat 版所有章节 **+** 以下 team lead 专属章节�
 
 针对"以后的成员"或"所有成员"时，先改 `model_policy.json`（文件不存在就跳过这一步，只走五步）：
 ```bash
+_root='<项目根>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # Windows 上用安装程序放的 jq.exe；<项目根> 填包含 _agent_team_work_zone/ 的目录的绝对路径，原样粘贴（反斜杠写法也可以）
 model="<新模型>"
 ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 policy=_agent_team_work_zone/<slug>_team/model_policy.json
 tmp="$(mktemp "$(dirname "$policy")/.policy.XXXXXX")" && cp -p "$policy" "$tmp" \
   && jq --arg m "$model" --arg ts "$ts" '
   .member_model = $m | .choice = "custom" | .decided_by = "user request" | .updated_at = $ts
-' "$policy" > "$tmp" \
-  && jq empty "$tmp" \
+' < "$policy" > "$tmp" \
+  && jq empty < "$tmp" \
   && mv "$tmp" "$policy" || rm -f "$tmp"
 ```
 

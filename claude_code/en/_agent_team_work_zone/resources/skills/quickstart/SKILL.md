@@ -60,7 +60,7 @@ User types /quickstart [task description]
      · any other precondition not met → explain the situation and the fix, stop
   B  Look at the project, infer its type
   C  Settle the task description
-  C2 Detect the subscription tier → teammate model, team size limit, suggestion to the lead
+  C2 Detect the subscription tier → teammate model, suggested team size, suggestion to the lead
   D  Choose the team
   E1 Create the lead workstation with /onboard's quick mode → the unfinished marker is the first file written → write model_policy.json
   E2 Call /spawn-team in quick mode → teammate workstations, registry, team recipe, spawn the teammates
@@ -109,10 +109,11 @@ Signal (1) decides; use (2) and (3) only when (1) cannot tell (for example, you 
 - Not active → **stop**. First check whether `.claude/settings.json` in the **current directory** (item 2 confirmed it is the project root) has `"CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"`:
   - (i) It does not → add it: back up first (`cp -p .claude/settings.json .claude/settings.json.bak`; skip the backup if the file does not exist), then merge the same way the install script does:
     ```bash
+    _root='<project root>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # on Windows, use the jq.exe the installer put there; <project root> = absolute path of the directory containing _agent_team_work_zone/, pasted as is (backslashes are fine)
     f=.claude/settings.json; [ -f "$f" ] || echo '{}' > "$f"
     tmp="$(mktemp "$(dirname "$f")/.settings.XXXXXX")" \
-      && jq '.env = (.env // {}) | .env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS = "1"' "$f" > "$tmp" \
-      && jq empty "$tmp" && cat "$tmp" > "$f"; rm -f "$tmp"
+      && jq '.env = (.env // {}) | .env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS = "1"' < "$f" > "$tmp" \
+      && jq empty < "$tmp" && cat "$tmp" > "$f"; rm -f "$tmp"
     ```
     Without jq, do not change the file; only tell the user to add `{ "env": { "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1" } }` to `.claude/settings.json`. Then say: "The team feature is not on in this session. I added the switch to `.claude/settings.json` (or: please add … to `.claude/settings.json`). Please exit Claude Code, start it again in this directory, and type /quickstart."
   - (ii) It does → "The team feature is not on in this session. Please exit Claude Code, start it again in the project root `<current directory>`, and type /quickstart."
@@ -145,7 +146,7 @@ Signal (1) decides; use (2) and (3) only when (1) cannot tell (for example, you 
   2. No teammates in the registry → start from E2.
   3. Teammates in the registry → **handle each one; do not respawn them all**:
      - its receipt was already received in this session → ready;
-     - otherwise send one probe as in E3: "not addressable" (`No agent named … is currently addressable`) → respawn; sent successfully → treat it as "still there" and wait for its receipt;
+     - otherwise send one probe as in E3: an error saying no agent of that name can be found (`No agent named 'X' is currently addressable` or `No agent named 'X' is reachable.`, or other wording with that meaning) → respawn; sent successfully → treat it as "still there" and wait for its receipt;
      - registered, but its workstation or the spawn prompt in the team recipe is missing → complete those first, then spawn.
   4. On entering E3, **set a new deadline** (now + 600 seconds); do not reuse the old one.
 - Why probe each one: when resuming in the same session (for example, the user pressed Esc during spawning and typed /quickstart again), the teammates spawned earlier are still alive. Respawning all of them would create copies with a suffix and then move the live originals aside as broken. When resuming after a restart, all teammates are offline, every probe returns "not addressable", and the result is the same as respawning them all.
@@ -214,7 +215,7 @@ All of these go into the unfinished marker and the team recipe (resuming uses th
 1. First read your (the lead's) current model from your own system prompt (for example "You are powered by the model named …" or the model ID), then in Bash run `bash _agent_team_work_zone/resources/scripts/atwz_detect_tier.sh --model "<current model>"` (leave out `--model` if you cannot tell the model). It prints one line of JSON; take `tier`, `source`, `lead_effort_current` (the lead's current effort level, which the script reads from the environment variable, project settings, user settings and the model default, in that order) and `lead_advice` (the suggestion sentence for the lead, already built by the script; it may be empty). If the script fails, prints nothing, or the output cannot be parsed → treat `tier` as `unknown` and `lead_advice` as empty.
 2. Take the values from this table and call them "the policy":
 
-| `tier` | Plan name | Teammate model | Max teammates | Model suggested for the lead | Effort suggested for the lead |
+| `tier` | Plan name | Teammate model | Suggested team size | Model suggested for the lead | Effort suggested for the lead |
 |---|---|---|---|---|---|
 | `pro` | Pro | `haiku` | 2 | `sonnet` | `medium` |
 | `max_5x` | Max 5x | `sonnet` | 4 | `opus` | `medium` |
@@ -225,16 +226,17 @@ All of these go into the unfinished marker and the team recipe (resuming uses th
 
 3. Once the lead workstation exists (after Step E1, before E2), write the policy to `<lead workstation>/model_policy.json` (fields in `docs/model_policy_schema.md`) with a validated write (if any step fails, the temporary file is removed and no partial file is left):
    ```bash
+   _root='<project root>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # on Windows, use the jq.exe the installer put there; <project root> = absolute path of the directory containing _agent_team_work_zone/, pasted as is (backslashes are fine)
    policy=_agent_team_work_zone/<slug>_team/model_policy.json
    ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
    tmp="$(mktemp "$(dirname "$policy")/.policy.XXXXXX")" \
-     && jq -n --arg tier "<tier>" --arg src "<source>" --arg mm "<teammate model>" --argjson max <max teammates> \
+     && jq -n --arg tier "<tier>" --arg src "<source>" --arg mm "<teammate model>" --argjson max <suggested team size> \
           --argjson lm '<"sonnet" or "opus" or null>' --argjson le '<"medium" or "high" or null>' --arg ts "$ts" '
         {schema_version: 1, tier: $tier, tier_source: $src, choice: "default",
          member_model: $mm, max_members: $max,
          lead_model_suggested: $lm, lead_effort_suggested: $le,
          decided_by: "quickstart (automatic)", detected_at: $ts, updated_at: $ts}' > "$tmp" \
-     && jq empty "$tmp" && mv "$tmp" "$policy" && chmod 644 "$policy" || rm -f "$tmp"
+     && jq empty < "$tmp" && mv "$tmp" "$policy" && chmod 644 "$policy" || rm -f "$tmp"
    ```
    When resuming: the file exists → read it; do not detect again or rewrite it; the file is missing → detect as in this step and write it. If the write fails → the team is not affected; continue with the policy and mention it in the closing message as an item that could not be checked.
 4. Note `lead_advice` and use it unchanged in the closing message; do not reword it or build your own.
@@ -246,7 +248,7 @@ All of these go into the unfinished marker and the team recipe (resuming uses th
 ## Step D: Choose the team
 
 **Common rules**:
-- At least two members, at most the policy's team size limit (on Pro that means exactly 2).
+- At least two members, at most the policy's suggested team size (on Pro that means exactly 2).
 - Every teammate's model comes from the policy (Step C2); never `fable`. No effort level is passed at spawn (it has no effect on teammates; they follow the lead).
 - Plan-mode approval is always off (`plan_mode_gating: false`).
 - Scope: `planner` and `reviewer` only read project files and only write this team's `roundtable/`; the hands-on members may change project files. Nobody touches other workstations under `_agent_team_work_zone/`, `.claude/` or `.git/`. Everyone writes files only inside the project root; temporary files at most in `/tmp` or the temporary directory Claude Code gives this session.
@@ -267,8 +269,8 @@ All of these go into the unfinished marker and the team recipe (resuming uses th
 **Team size**:
 1. No task description → two members: one hands-on member + `planner`. The hands-on member: with a clear signal, by the type table (empty projects and codebases get `coder`, papers or writing get `writer`); with a weak signal, `coder` if there is code, otherwise `writer`.
 2. A task description → start from two; for each further clearly named kind of work in the task, add one member from the "add in this order" column.
-3. A big goal (the task description contains, as whole words, words like "finish, complete, entire, all, full, end-to-end, from scratch", or lists three or more things) → at least 4 members; if the team size limit is below 4, use the limit.
-4. Never more than the policy's team size limit.
+3. A big goal (the task description contains, as whole words, words like "finish, complete, entire, all, full, end-to-end, from scratch", or lists three or more things) → at least 4 members; if the suggested team size is below 4, use it.
+4. Never more than the policy's suggested team size.
 
 **For each teammate, state**: name, one-sentence role, role source (inline / archetype path / general subagent name), model (the policy's value), scope, forbidden areas, deliverable ("none yet; wait for the lead to assign work").
 
@@ -368,7 +370,8 @@ After /spawn-team has spawned the teammates, come back to E3 of this skill; do n
 
 **Each time the timer ends (one check round)**: send a probe to **every** registered teammate that has not sent a receipt, whether or not its `.started` exists:
 1. Send with SendMessage: "This is a startup check. If you have started, just send your ready receipt as usual."
-   - "Not addressable" (`No agent named … is currently addressable`) → it is gone → **respawn** it with the same name and the same spawn prompt (it is in the team recipe).
+   - An error saying no agent of that name can be found (`No agent named 'X' is currently addressable` or `No agent named 'X' is reachable.`, or other wording with that meaning) → it is gone → **respawn** it with the same name and the same spawn prompt (it is in the team recipe).
+     When respawning: `revived_count` goes up by 1 only when the teammate's working-context.md is a real checkpoint, that is, it contains a line starting with `_Last updated:` (the placeholder created before a spawn has no such line). When it does, add 1 on that teammate's entry (the validated jq write in /reactivate-team Step 4), and append to the spawn prompt the sentence from /add-teammate Phase 5, "Your workstation already holds your previous checkpoint…" (including that working-context.archive.md is not read by default).
    - Sent successfully → this only shows the message reached its inbox, **not that it is alive** → keep waiting.
 2. Known limitation: a teammate that is stuck or has crashed but whose name still exists makes every probe "succeed", so it is not respawned and only counts as failed at the deadline.
 3. Respawn each teammate at most 2 times, all within the same deadline.
@@ -416,6 +419,7 @@ After /spawn-team has spawned the teammates, come back to E3 of this skill; do n
 **How**: in Bash, run
 
 ```bash
+_root='<project root>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # on Windows, use the jq.exe the installer put there; <project root> = absolute path of the directory containing _agent_team_work_zone/, pasted as is (backslashes are fine)
 claude auth status 2>/dev/null | jq -r '[.authMethod // "", .subscriptionType // ""] | @tsv'
 printenv ANTHROPIC_BASE_URL
 ```
@@ -527,7 +531,7 @@ The first time, a confirmation box appears; choose "Enable Remote Control". Afte
 [Could not confirm the display mode: I could not confirm how the members are displayed, so the following assumes the default in-process display.]
 [In-process display (including could not confirm): Right now all members run inside my window. According to the documentation, in in-process mode the members have no sessions of their own and only my session can join Remote Control; to talk to a member, tell me and I will pass it on.
 If you want each member to have its own window, you need to switch to split-pane display by hand. You have to do this yourself:
-  1. Get tmux (Linux: `sudo apt install tmux`; macOS: `brew install tmux`), or use iTerm2 on macOS.
+  1. Get tmux (Windows has no tmux, so split-pane display is not available there) (Linux: `sudo apt install tmux`; macOS: `brew install tmux`), or use iTerm2 on macOS.
   2. Change the display mode to split panes: run `npx agent-team-work-zone config` and choose auto in the display mode menu (installed from source: run `bash _agent_team_work_zone/resources/scripts/bootstrap.sh --reconfigure`). auto means: split panes when started inside tmux or iTerm2, otherwise still one window. This changes your global settings and affects every project on this machine.
   3. Exit Claude Code; if you use tmux, first run `tmux new -s <slug>` to enter tmux; then go to this project directory, start Claude Code, and type /reactivate-team to bring the team back.
 After switching, each member has its own pane; type `/remote-control <member name>` in a member's pane (for example `/remote-control <slug>-coder`) to have it join Remote Control too.]

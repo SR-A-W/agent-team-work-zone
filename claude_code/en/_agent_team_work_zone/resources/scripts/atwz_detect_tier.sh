@@ -20,6 +20,10 @@
 #   - Any error prints unknown; the script always exits 0 so it never interrupts the calling skill.
 #   - Works with bash 3.2 (the macOS default). Needs jq; without jq it prints unknown.
 
+# Windows (Git Bash): load atwz_platform.sh if present; it puts <project>/.claude/bin (where jq.exe is) on PATH.
+# jq always reads files through < redirection: bash opens the file, so the path is never handed to jq.exe.
+[ -f "$(dirname "$0")/atwz_platform.sh" ] && . "$(dirname "$0")/atwz_platform.sh"
+
 emit() {
   # keep only safe characters so the output is always valid JSON
   _src="$(printf '%s' "$2" | tr -cd 'A-Za-z0-9_=;. -')"
@@ -79,7 +83,7 @@ if [ -n "$lead_model" ]; then
   v="$(printenv CLAUDE_CODE_EFFORT_LEVEL 2>/dev/null)"
   if valid_effort "$v"; then lead_effort="$v"; lead_effort_src="CLAUDE_CODE_EFFORT_LEVEL"; fi
   if [ -z "$lead_effort" ] && [ "$have_jq" = yes ] && [ -f .claude/settings.json ]; then
-    v="$(jq -r '.effortLevel // empty' .claude/settings.json 2>/dev/null)"
+    v="$(jq -r '.effortLevel // empty' < .claude/settings.json 2>/dev/null)"
     if valid_effort "$v"; then lead_effort="$v"; lead_effort_src="project effortLevel"; fi
   fi
   if [ -z "$lead_effort" ] && [ "$have_jq" = yes ] && [ -n "$fam" ] && [ -f "$user_settings" ]; then
@@ -88,11 +92,11 @@ if [ -n "$lead_model" ]; then
       | ([$e[] | select((.key | ascii_downcase) == $m)]
          + [$e[] | select((.key | ascii_downcase) == $f)]
          + [$e[] | select(.key | ascii_downcase | gsub("[^a-z0-9]"; "") | contains($s))])
-      | .[0].value.effortLevel // empty' "$user_settings" 2>/dev/null)"
+      | .[0].value.effortLevel // empty' < "$user_settings" 2>/dev/null)"
     if valid_effort "$v"; then lead_effort="$v"; lead_effort_src="user modelSettings"; fi
   fi
   if [ -z "$lead_effort" ] && [ "$have_jq" = yes ] && [ "$new_series" = no ] && [ -f "$user_settings" ]; then
-    v="$(jq -r '.effortLevel // empty' "$user_settings" 2>/dev/null)"
+    v="$(jq -r '.effortLevel // empty' < "$user_settings" 2>/dev/null)"
     if valid_effort "$v"; then lead_effort="$v"; lead_effort_src="user effortLevel"; fi
   fi
   if [ -z "$lead_effort" ]; then
@@ -249,11 +253,11 @@ cred_file="$config_dir/.credentials.json"
 
 read_rate_tier() {
   if [ -f "$account_file" ]; then
-    v="$(jq -r '.oauthAccount.organizationRateLimitTier // empty' "$account_file" 2>/dev/null)"
+    v="$(jq -r '.oauthAccount.organizationRateLimitTier // empty' < "$account_file" 2>/dev/null)"
     if [ -n "$v" ]; then printf 'organizationRateLimitTier=%s' "$v"; return 0; fi
   fi
   if [ -f "$cred_file" ]; then
-    v="$(jq -r '.claudeAiOauth.rateLimitTier // empty' "$cred_file" 2>/dev/null)"
+    v="$(jq -r '.claudeAiOauth.rateLimitTier // empty' < "$cred_file" 2>/dev/null)"
     if [ -n "$v" ]; then printf 'rateLimitTier=%s' "$v"; return 0; fi
   fi
   return 1

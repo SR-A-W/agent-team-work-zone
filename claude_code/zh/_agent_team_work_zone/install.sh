@@ -6,12 +6,15 @@
 #
 #   bash _agent_team_work_zone/install.sh
 #
-# No arguments. Paths are derived from $0:
+# Optional argument: --allow-home — install even when the project root is your home folder
+# (same as ATWZ_ALLOW_HOME=1). Paths are derived from $0:
 #   SCRIPT_DIR   = the _agent_team_work_zone/ directory this file lives in
 #   TARGET_DIR   = SCRIPT_DIR
 #   PROJECT_ROOT = parent of SCRIPT_DIR  (your project root)
 #
 # What it does:
+#   0. If the project root is your home folder: red warning and exit 1 (nothing changed),
+#      unless --allow-home or ATWZ_ALLOW_HOME=1 (then no warning).
 #   1. Verifies it is run from within a recognizable project layout.
 #   2. If .claude/ already has content, asks before merging into it; declined or no
 #      terminal → exit code 3 and the bootstrap command to run later.
@@ -23,6 +26,15 @@
 #
 
 set -euo pipefail
+# --allow-home: install even when the project root is your home folder (no warning).
+# Exported as ATWZ_ALLOW_HOME=1 so the scripts run after this one skip their check too.
+# No other arguments.
+for _arg in "$@"; do
+    case "$_arg" in
+        --allow-home) export ATWZ_ALLOW_HOME=1 ;;
+        *) printf 'Unknown argument: %s\nUsage: bash _agent_team_work_zone/install.sh [--allow-home]\n' "$_arg" >&2; exit 2 ;;
+    esac
+done
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 TARGET_DIR="$SCRIPT_DIR"
@@ -97,10 +109,41 @@ choose_option() {
     done
 }
 
+# mirrors home_check in resources/scripts/migrations/common.sh — keep in sync (this script runs
+# before the new framework is staged, so it cannot source common.sh)
+# home_check <project root> <line 1 (the resolved path is appended)> <line 2> <line 3> <line 4>
+# Project root = the home folder? Then its .claude/ is the user-level ~/.claude/. Match: the same
+# path after resolving symlinks, or the same directory (-ef); a subfolder of $HOME is fine. On a
+# match: print the four lines (bold red when stdout is a terminal and NO_COLOR is unset) and return
+# 1, so the caller exits without changing anything. No input is read. ATWZ_ALLOW_HOME=1 (exported by
+# --allow-home on the entry points) skips the check and prints nothing; ATWZ_ASSUME_YES does not.
+# Returns 0 = go on, 1 = stop. Runs before anything is written.
+# Text comes from the caller.
+home_check() {
+    local root home on="" off=""
+    [ "${ATWZ_ALLOW_HOME:-}" = "1" ] && return 0
+    [ -n "${HOME:-}" ] || return 0
+    root="$(CDPATH= cd -P -- "$1" 2>/dev/null && pwd -P)" || return 0
+    home="$(CDPATH= cd -P -- "$HOME" 2>/dev/null && pwd -P)" || return 0
+    [ "$root" = "$home" ] || [ "$root" -ef "$home" ] || return 0
+    if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then on=$'\033[1;31m'; off=$'\033[0m'; fi
+    printf '%s%s%s\n' "$on" "$2$root" "$off" "$on" "$3" "$off" "$on" "$4" "$off" "$on" "$5" "$off"
+    return 1
+}
+
 _header "_agent_team_work_zone install"
 printf 'Framework: %s\n' "$TARGET_DIR"
 printf 'Project:   %s\n' "$PROJECT_ROOT"
 echo ""
+
+# -------- Step 0: Not the home folder --------
+_hc_text=(
+    "⚠ 检测到安装目录就是你的 home 目录："
+    "  装在这里，项目级的 .claude/ 就是用户级的 ~/.claude/：框架的设置、hooks 和技能会对这台机器上的每一个 Claude Code session 生效，与框架同名的个人技能和 agent 会被覆盖、没有备份。"
+    "  强烈建议装到一个单独的目录，例如你的项目目录，或新建的 ~/my-team。"
+    "  安装已停止。仍要装在这里，请加上 --allow-home 重新运行（或先设置环境变量 ATWZ_ALLOW_HOME=1）。"
+)
+home_check "$PROJECT_ROOT" "${_hc_text[@]}" || exit 1
 
 # -------- Step 1: Verify layout --------
 BOOTSTRAP="$TARGET_DIR/resources/scripts/bootstrap.sh"

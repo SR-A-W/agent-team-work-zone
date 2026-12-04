@@ -57,7 +57,7 @@ allowed-tools: Read Write Edit Glob Grep Bash Agent SendMessage ToolSearch TaskS
      · 其他前提不满足 → 说明情况和改法，停下
   B  看项目、推断类型
   C  整理任务描述
-  C2 判断订阅档位 → 定成员模型、人数上限、给 lead 的建议
+  C2 判断订阅档位 → 定成员模型、建议人数、给 lead 的建议
   D  定阵容
   E1 按 /onboard 的快速模式建 lead 工位 → 建好目录后第一个写未完成标记 → 写 model_policy.json
   E2 按快速模式调用 /spawn-team → 建成员工位、写登记表、写阵容记录、派生成员
@@ -106,10 +106,11 @@ allowed-tools: Read Write Edit Glob Grep Bash Agent SendMessage ToolSearch TaskS
 - 判定未生效 → **停下**，先看**当前目录**（第 2 项已确认它就是项目根目录）下的 `.claude/settings.json` 里有没有 `"CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"`：
   - (i) 没有 → 补上：先备份（`cp -p .claude/settings.json .claude/settings.json.bak`，文件不存在就跳过备份），再用和安装脚本相同的合并写法：
     ```bash
+    _root='<项目根>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # Windows 上用安装程序放的 jq.exe；<项目根> 填包含 _agent_team_work_zone/ 的目录的绝对路径，原样粘贴（反斜杠写法也可以）
     f=.claude/settings.json; [ -f "$f" ] || echo '{}' > "$f"
     tmp="$(mktemp "$(dirname "$f")/.settings.XXXXXX")" \
-      && jq '.env = (.env // {}) | .env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS = "1"' "$f" > "$tmp" \
-      && jq empty "$tmp" && cat "$tmp" > "$f"; rm -f "$tmp"
+      && jq '.env = (.env // {}) | .env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS = "1"' < "$f" > "$tmp" \
+      && jq empty < "$tmp" && cat "$tmp" > "$f"; rm -f "$tmp"
     ```
     没有 jq 就不改文件，只告诉用户要在 `.claude/settings.json` 里加上 `{ "env": { "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1" } }`。然后说："团队功能在这个会话里没有打开。我已在 `.claude/settings.json` 里加上了开关（或：请在 `.claude/settings.json` 里加上……）。请退出 Claude Code，在这个目录重新启动，再输入 /quickstart。"
   - (ii) 有 → "团队功能在这个会话里没有打开。请退出 Claude Code，在项目根目录 `<当前目录>` 重新启动，再输入 /quickstart。"
@@ -142,7 +143,7 @@ allowed-tools: Read Write Edit Glob Grep Bash Agent SendMessage ToolSearch TaskS
   2. 登记表里没有成员 → 从 E2 开始。
   3. 登记表里有成员 → **逐个处理，不一律重派**：
      - 本会话里已经收到过它的回执 → 算就绪；
-     - 否则按 E3 发一次探测：返回"不可寻址"（`No agent named … is currently addressable`）→ 重派；发送成功 → 当作"还在"，进入等回执；
+     - 否则按 E3 发一次探测：返回报错说找不到这个名字（`No agent named 'X' is currently addressable` 或 `No agent named 'X' is reachable.`，或意思相同的其他措辞）→ 重派；发送成功 → 当作"还在"，进入等回执；
      - 登记了、但工位或阵容记录里的派生提示缺失的 → 先补齐，再派生。
   4. 进入 E3 时**重新计截止时间**（现在 + 600 秒），不沿用上一次的。
 - 为什么要逐个探测：同一个会话里续做时（例如用户在派生途中按了 Esc，又输入 /quickstart），之前派出的成员还活着。一律重派会得到带后缀的副本，又会把活着的原件当成坏的移走。重启后续做时，所有成员都已下线，探测会全部返回"不可寻址"，结果和一律重派相同。
@@ -211,7 +212,7 @@ allowed-tools: Read Write Edit Glob Grep Bash Agent SendMessage ToolSearch TaskS
 1. 先从你自己的系统提示里读出你（lead）当前的模型（例如"You are powered by the model named …"或模型 ID），然后在 Bash 里运行 `bash _agent_team_work_zone/resources/scripts/atwz_detect_tier.sh --model "<当前模型>"`（读不到模型就不加 `--model`）。它输出一行 JSON，取 `tier`、`source`、`lead_effort_current`（lead 当前的思考强度，脚本按环境变量、项目设置、用户设置、模型默认依次读出）和 `lead_advice`（脚本拼好的给 lead 的建议句，可能为空）。脚本出错、没有输出或解析不出 → `tier` 按 `unknown`，`lead_advice` 按空。
 2. 按下表取值，记为"策略"：
 
-| `tier` | 档位名 | 成员模型 | 成员人数上限 | 给 lead 的模型建议 | 给 lead 的思考强度建议 |
+| `tier` | 档位名 | 成员模型 | 建议人数 | 给 lead 的模型建议 | 给 lead 的思考强度建议 |
 |---|---|---|---|---|---|
 | `pro` | Pro | `haiku` | 2 | `sonnet` | `medium` |
 | `max_5x` | Max 5x | `sonnet` | 4 | `opus` | `medium` |
@@ -222,16 +223,17 @@ allowed-tools: Read Write Edit Glob Grep Bash Agent SendMessage ToolSearch TaskS
 
 3. 建好 lead 工位后（Step E1 之后、E2 之前），把策略写进 `<lead 工位>/model_policy.json`（字段见 `docs/model_policy_schema.md`），用带校验的写法（任一步失败都删掉临时文件、不留半个文件）：
    ```bash
+   _root='<项目根>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # Windows 上用安装程序放的 jq.exe；<项目根> 填包含 _agent_team_work_zone/ 的目录的绝对路径，原样粘贴（反斜杠写法也可以）
    policy=_agent_team_work_zone/<slug>_team/model_policy.json
    ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
    tmp="$(mktemp "$(dirname "$policy")/.policy.XXXXXX")" \
-     && jq -n --arg tier "<tier>" --arg src "<source>" --arg mm "<成员模型>" --argjson max <人数上限> \
+     && jq -n --arg tier "<tier>" --arg src "<source>" --arg mm "<成员模型>" --argjson max <建议人数> \
           --argjson lm '<"sonnet" 或 "opus" 或 null>' --argjson le '<"medium" 或 "high" 或 null>' --arg ts "$ts" '
         {schema_version: 1, tier: $tier, tier_source: $src, choice: "default",
          member_model: $mm, max_members: $max,
          lead_model_suggested: $lm, lead_effort_suggested: $le,
          decided_by: "quickstart (automatic)", detected_at: $ts, updated_at: $ts}' > "$tmp" \
-     && jq empty "$tmp" && mv "$tmp" "$policy" && chmod 644 "$policy" || rm -f "$tmp"
+     && jq empty < "$tmp" && mv "$tmp" "$policy" && chmod 644 "$policy" || rm -f "$tmp"
    ```
    续做时：文件已在 → 直接读它，不重新判断、不重写；文件不在 → 照本步重新判断并写入。写入失败 → 不影响团队，照策略继续，结束消息里按"有未能检查的项"说一句。
 4. 记下 `lead_advice`，原样用在结束消息里；不要改写，也不要自己另拼。
@@ -243,7 +245,7 @@ allowed-tools: Read Write Edit Glob Grep Bash Agent SendMessage ToolSearch TaskS
 ## Step D: 定阵容
 
 **共同原则**：
-- 至少两人，最多按策略的成员人数上限（Pro 时就是固定 2 人）。
+- 至少两人，最多按策略的建议人数（Pro 时就是固定 2 人）。
 - 成员模型一律用策略里的值（Step C2）；永远不用 `fable`。派生时不传思考强度（对成员不起作用，成员跟着 lead）。
 - 计划模式审批一律关闭（`plan_mode_gating: false`）。
 - 范围：`planner` 和 `reviewer` 只读项目文件，只写本团队的 `roundtable/`；动手的人可以改项目文件。所有人都不碰 `_agent_team_work_zone/` 下别人的工位、`.claude/`、`.git/`。所有人都只在项目根目录里写文件，临时文件最多放到 `/tmp` 或 Claude Code 给本会话的临时目录。
@@ -264,8 +266,8 @@ allowed-tools: Read Write Edit Glob Grep Bash Agent SendMessage ToolSearch TaskS
 **规模**：
 1. 没有任务描述 → 两人：动手一人 + `planner`。动手的人：信号明确时按类型表（空项目和代码库是 `coder`，论文或写作是 `writer`）；信号弱时有代码就是 `coder`，否则是 `writer`。
 2. 有任务描述 → 两人起；任务里每多一类明确的工作，按"依次加"一栏加一人。
-3. 目标大（任务描述里按整词出现"写完、做完、整个、全部、完整、端到端、从零"这类词，或列出三件以上的事）→ 至少 4 人；人数上限小于 4 时取上限。
-4. 无论如何不超过策略的成员人数上限。
+3. 目标大（任务描述里按整词出现"写完、做完、整个、全部、完整、端到端、从零"这类词，或列出三件以上的事）→ 至少 4 人；建议人数小于 4 时取建议人数。
+4. 无论如何不超过策略的建议人数。
 
 **每个成员写清**：成员名、角色一句话、角色来源（inline / 原型路径 / 通用子代理名）、模型（策略里的值）、范围、禁区、交付物（"暂无，等 lead 派活"）。
 
@@ -365,7 +367,8 @@ lineup:
 
 **每次计时结束（一轮检查）**：对**每个**还没回执的登记成员发探测，不管 `.started` 在不在：
 1. 用 SendMessage 发："这是一条启动检查。若你已启动，照常发就绪回执即可。"
-   - 返回"不可寻址"（`No agent named … is currently addressable`）→ 它已经不在了 → 用同一个名字、同一份派生提示（阵容记录里有）**重派**。
+   - 返回报错说找不到这个名字（`No agent named 'X' is currently addressable` 或 `No agent named 'X' is reachable.`，或意思相同的其他措辞）→ 它已经不在了 → 用同一个名字、同一份派生提示（阵容记录里有）**重派**。
+     重派时：`revived_count` 只在成员工位下的 working-context.md 是一份真的 checkpoint 时才加 1；真的 checkpoint 指文件里有一行以 `_Last updated:` 开头（派生前建的骨架占位文件没有这一行）。要加时，在该成员的条目上加 1（写法同 /reactivate-team 第 4 步的带校验 jq），并在派生提示末尾加上 /add-teammate Phase 5 那句"你的工位里已有上一次的 checkpoint……"（含 working-context.archive.md 不默认读的说明）。
    - 发送成功 → 这只说明消息进了它的收件箱，**不说明它还活着** → 继续等。
 2. 已知限制：卡住或已崩溃、但名字还在的成员，每次探测都会"发送成功"，不会被重派，到截止时间才算失败。
 3. 每个成员最多重派 2 次，都在同一个截止时间内。
@@ -413,6 +416,7 @@ lineup:
 **怎么做**：在 Bash 里运行
 
 ```bash
+_root='<项目根>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # Windows 上用安装程序放的 jq.exe；<项目根> 填包含 _agent_team_work_zone/ 的目录的绝对路径，原样粘贴（反斜杠写法也可以）
 claude auth status 2>/dev/null | jq -r '[.authMethod // "", .subscriptionType // ""] | @tsv'
 printenv ANTHROPIC_BASE_URL
 ```
@@ -524,7 +528,7 @@ printenv ANTHROPIC_BASE_URL
 [没能确认显示方式时：我没能确认成员的显示方式，下面按默认的同进程显示来说明。]
 [同进程显示（含没能确认）时：现在成员都在我这个窗口里运行。按文档，同进程模式下成员没有各自的会话，只有我这个会话能接入远程控制；要和成员说话，跟我说，我来转达。
 如果你希望每个成员都有自己的窗口，需要手动切到"分窗格显示"。这一步要你自己操作：
-  1. 准备 tmux（Linux：`sudo apt install tmux`；macOS：`brew install tmux`），或在 macOS 上使用 iTerm2。
+  1. 准备 tmux（Linux：`sudo apt install tmux`；macOS：`brew install tmux`），或在 macOS 上使用 iTerm2。Windows 上没有 tmux，没有分窗格显示可选。
   2. 把显示方式改为分窗格：运行 `npx agent-team-work-zone config`，在显示方式菜单里选 auto（从源码安装的，运行 `bash _agent_team_work_zone/resources/scripts/bootstrap.sh --reconfigure`）。auto 的意思是：在 tmux 或 iTerm2 里启动时用分窗格，否则仍是单窗口。这会改你的全局设置，影响本机所有项目。
   3. 退出 Claude Code；用 tmux 的，先运行 `tmux new -s <slug>` 进入 tmux；再进入这个项目目录启动 Claude Code，输入 /reactivate-team 把团队唤回来。
 切过去以后，成员各有自己的窗格，到成员的窗格里输入 `/remote-control <成员名>`（例如 `/remote-control <slug>-coder`）就能让它也接入远程控制。]

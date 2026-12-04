@@ -128,7 +128,8 @@ cat <<EOF
         源码安装的：bash _agent_team_work_zone/upgrade.sh）
   重启不会自动升级，请先在项目根目录的终端里运行上面与你的安装方式对应的那条升级命令。
   （给 lead：把上面这几行升级命令原样转告用户，一字不改，不要概括。）
-  升级后，重启前先让 lead 运行 /prepare-restart（本会话里如果还没有这个技能，就照旧让每个成员 /checkpoint），重启后对正在运行的团队执行 /reactivate-team。
+  升级后要重启：重启之前先告诉 lead 你要重启，等它说可以了再重启；重启后对每个正在运行的团队执行 /reactivate-team。
+  （给 lead：用户说要重启时，你自己先运行 /prepare-restart，不要让用户去输入它；本会话里如果还没有这个技能，就照旧让每个成员 /checkpoint 并等回执。）
   不想再看到这条提示：设置 ATWZ_UPDATE_CHECK=0，或创建文件 _agent_team_work_zone/.no_update_check
 EOF
 exit 0

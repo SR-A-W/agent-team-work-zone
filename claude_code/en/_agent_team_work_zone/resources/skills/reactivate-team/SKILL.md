@@ -2,7 +2,7 @@
 name: reactivate-team
 description: >
   Team lead invokes after session restart: reads TEAMMATE_INFO.json to rebuild the team by
-  using the Agent tool to spawn fresh sessions for each active teammate (name must be <slug>-<role>; permission mode inherits the lead, not set per-teammate at spawn),
+  using the Agent tool to spawn fresh sessions for each active teammate (each restored teammate keeps its name from the registry, <slug>-<role>; permission mode inherits the lead, not set per-teammate at spawn),
   guiding each to read its workstation's working-context.md (Part A snapshot + Part B work journal)
   to self-recover state. No-arg invocation wakes only active/idle and **skips benched** (temporarily
   offline); `/reactivate-team <name>` wakes back one specified (usually benched) teammate. This is the
@@ -76,7 +76,7 @@ In practice it's almost never "the user mis-invoked `/reactivate-team`" — it's
 - **A receipt is a point-in-time signal and EXPIRES**: alive several turns ago does **not** mean alive now — one teardown / restart in between wipes them all. **Every** time you make a live/dead judgment (**including the inverse "they're alive, no need to reactivate"**), you must **re-verify on the spot and NEVER rely on an earlier receipt**.
 - **The fastest, hardest liveness check = throw a ping and read the `SendMessage` return** (no slow "no reply within a window" waiting):
   - returns `success:true` (`Message sent to X's inbox`) → the registration exists; but you still need a **reply** to confirm liveness.
-  - returns **`No agent named X is currently addressable`** → **registration is gone = definitively dead** (instant, synchronous).
+  - returns an error saying no agent of that name is addressable or reachable (seen so far: `No agent named 'X' is currently addressable` and `No agent named 'X' is reachable.`; treat any future wording with that meaning the same way) → **registration is gone = definitively dead** (instant, synchronous).
   - **earlier sends succeeded, now they fail** = a teardown happened in between, the prior "alive" is void, you must reactivate.
 
 ### Compaction ≠ restart; when you suspect death, ping before concluding
@@ -93,7 +93,14 @@ In practice it's almost never "the user mis-invoked `/reactivate-team`" — it's
 
 Path: `_agent_team_work_zone/<your_team>/TEAMMATE_INFO.json`
 
-**First action — verify it parses**: **before** reading `active_teammates`, run `jq empty "<path>"` (Windows PowerShell: `Get-Content -Raw -Encoding utf8 <path> | ConvertFrom-Json | Out-Null`). On a parse failure → **stop immediately, spawn NO teammate**, and follow "If TEAMMATE_INFO.json is malformed" below for recovery pointers. Only continue once it parses. (Otherwise a broken JSON surfaces only after spawn — by which time the machine has restarted and the teammates are already all dead: the detection point sits after the irreversible step.)
+**First action — verify it parses**: **before** reading `active_teammates`, run, in one Bash command:
+
+```bash
+_root='<project root>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # on Windows, use the jq.exe the installer put there; <project root> = absolute path of the directory containing _agent_team_work_zone/, pasted as is (backslashes are fine)
+jq empty < "<path>"
+```
+
+(Another way: Windows PowerShell: `Get-Content -Raw -Encoding utf8 <path> | ConvertFrom-Json | Out-Null`.) **"Command not found" (for example `jq: command not found`) is not a parse failure**: make jq available (or add the PATH line above) and run it again. On a parse failure → **stop immediately, spawn NO teammate**, and follow "If TEAMMATE_INFO.json is malformed" below for recovery pointers. Only continue once it parses. (Otherwise a broken JSON surfaces only after spawn — by which time the machine has restarted and the teammates are already all dead: the detection point sits after the irreversible step.)
 
 **No-arg invocation**: from `active_teammates`, filter the **wake set** = `status ∈ {active, idle}` (**excluding `benched`**; `failed_to_reactivate` is the user's call to retry, not auto-included by default):
 - File does not exist → tell the user "This team has never spawned a teammate (TEAMMATE_INFO.json does not exist)"; exit
@@ -133,7 +140,7 @@ please decide whether to proceed for such teammates.)
 
 > **Source of "Last checkpoint"**: before listing, run for each teammate in the wake set
 >
->     bash {project_root}/_agent_team_work_zone/resources/scripts/atwz_checkpoint_write.sh verify <absolute path of its workstation>
+>     bash "{project_root}/_agent_team_work_zone/resources/scripts/atwz_checkpoint_write.sh" verify "<absolute path of its workstation>"
 >
 > It prints one line: `ok last=<time>` (the file's `_Last updated:` value, which `/checkpoint`'s script writes; ` written_by_hand` is appended for a file written before the script existed — that is fine), `incomplete: <what is missing>`, or `missing`. Show `last=` as the last checkpoint time; mark `incomplete` and `missing` in the list. The teammate is not online at this point, so reading its file is not "reading it while it works". A teammate **no longer** writes `last_checkpoint_at` into `TEAMMATE_INFO.json` (removed in schema v2 — see `docs/teammate_info_schema.md`); a legacy field left on old installs is **tolerated but ignored**.
 
@@ -144,6 +151,8 @@ Wait for user confirmation. **Do not proceed without consent** — each Agent to
 ### Step 3: Reactivate one by one
 
 For each teammate in the **wake set** (Step 1 already filtered it by invocation form — no-arg = `status ∈ {active, idle}` in array order; named = just that one):
+
+Temporary teammates are not in the registry, so this skill does not restore them; for a temporary teammate that was not finished before the restart, only what it wrote to disk remains. (ATWZ names three kinds of agent: a *registered teammate* has a workstation and a registry entry; a *temporary teammate* is an Agent call with `name` that has neither; a *subagent* is a call without `name`. Claude Code calls both of the first two 'teammates'.)
 
 **3.1 Prepare spawn prompt** (key: guide the teammate to read its workstation and self-recover). Fill `{last_checkpoint_time}` with the file's `_Last updated:` value (the `last=` from Step 2), or `unknown` if there is none:
 
@@ -159,7 +168,7 @@ and you have no memory of your prior work.
 Before doing anything else:
 
 0. FIRST — before reading anything — record that you have started:
-   date -u +%Y-%m-%dT%H:%M:%SZ > {project_root}/_agent_team_work_zone/{team_name}/teammates/{name}/.started
+   date -u +%Y-%m-%dT%H:%M:%SZ > "{project_root}/_agent_team_work_zone/{team_name}/teammates/{name}/.started"
    (This lets the lead tell "never started" from "busy in a long turn". Write this file
    only here, once per spawn.) If this write fails, carry on, but end your receipt line
    with " .started write FAILED: <error>".
@@ -171,7 +180,9 @@ Before doing anything else:
    with the Read tool as follows: read Part A in full; then keep reading until you reach
    the end of the file, because the newest Part B entries (and their verbatim tail) are
    at the end — older Part B entries in between may be skimmed. If a notice says only
-   part of the file was shown, continue from the offset it gives. (Older format with
+   part of the file was shown, continue from the offset it gives. If Part B says older
+   entries were moved to working-context.archive.md, do not read that file now; open it
+   only when you need to look up an earlier decision, by date. (Older format with
    only 9 sections and no Part B is fine — just use the snapshot.) Trust this document —
    the previous spawn of you wrote it for you.
 3. Read {project_root}/_agent_team_work_zone/{team_name}/teammates/{name}/commitments.md — outstanding
@@ -225,7 +236,7 @@ Agent(
     description="Reactivate <name>",
     subagent_type="<determined from role_source>",   # e.g., "general-purpose" / "tracker" / etc.
     model="<model from TEAMMATE_INFO.json>",
-    name="<slug>-<role>",                            # critical: its name within the team (reuse the original name; must be <slug>-<role>)
+    name="<slug>-<role>",                            # critical: its name within the team (keep its name from the registry, <slug>-<role>)
     prompt="<the self-recovery spawn prompt above>"
 )
 # Note (CC ≥2.1.178): no longer pass team_name — it is ignored; the teammate is auto-joined into the current session-level team by Agent.
@@ -255,7 +266,7 @@ Binary judgment:
 **Overdue and unformatted commitments (on success)**: if the receipt carries `Overdue commitments: <count> (oldest <date>)` or `Unformatted commitments: <count>`, the teammate sends the list in one more message right after the receipt; read that message and rule on each entry: done, keep open, or void. Send the rulings to the teammate; it updates its own `commitments.md` and quotes your ruling (rule 1: you do not edit its files). "Keep open" is recorded with today's date on the entry, so it is not reported again for 14 days. Unformatted entries get rewritten in the standard format at the teammate's next checkpoint. List the counts in the Step 5 report.
 
 **No receipt after ~10 minutes — find out why, never auto-respawn.** Before spawning, note the time of each Agent call (the "spawn time") to the second (e.g. `date -u +%s`; compare it with the `.started` mtime, `stat -c %Y`). Then, for a teammate with no receipt:
-1. **If the team runs in tmux split panes (best-effort)**: look up its pane — `jq '.members[] | {name, tmuxPaneId, backendType}' ~/.claude/teams/<current session-level team>/config.json` — and read it with `tmux capture-pane -p -t <tmuxPaneId>`. That config file and field are Claude Code internals, not a documented interface: if the file or field is missing or the capture fails, go straight to step 2, and **never treat a failed lookup as evidence about the teammate**. If the pane shows a confirmation prompt, tell the user: "<name> is waiting on a confirmation in its pane — please confirm it there." Do not respawn.
+1. **If the team runs in tmux split panes (best-effort; skip it on Windows, which has no tmux)**: look up its pane — `jq '.members[] | {name, tmuxPaneId, backendType}' < ~/.claude/teams/<current session-level team>/config.json` — and read it with `tmux capture-pane -p -t <tmuxPaneId>`. That config file and field are Claude Code internals, not a documented interface: if the file or field is missing or the capture fails, go straight to step 2, and **never treat a failed lookup as evidence about the teammate**. If the pane shows a confirmation prompt, tell the user: "<name> is waiting on a confirmation in its pane — please confirm it there." Do not respawn.
 2. **Check `teammates/<name>/.started`** (written by step 0 of the spawn prompt):
    - **absent, or its mtime is older than this spawn time** (a leftover from an earlier spawn) → the teammate never ran step 0: stuck on a startup confirmation or a tool-permission prompt, or the launch failed — or its step-0 write failed (a single missing file is weak evidence). Tell the user.
    - **present and newer than this spawn time, but no receipt** → it started and is working, possibly in one long turn (messages to a teammate reach it only when its turn ends — observed in split-pane mode on Claude Code 2.1.283; in-process mode untested). Wait, or check what it has produced (artifacts, `git log`).
@@ -269,7 +280,7 @@ For each woken teammate (success or failure), update:
 
 - Success:
   - `spawned_at` → current time
-  - `revived_count` += 1
+  - `revived_count` += 1 (`revived_count` goes up by 1 only when the teammate's working-context.md is a real checkpoint, that is, it contains a line starting with `_Last updated:` (the placeholder created before a spawn has no such line).)
   - `status` set to `active` (if it was `benched` / `idle`, promote it too)
   - If it was `benched`: **delete** the `benched_at` and `bench_reason` fields
   - `model_resolved` → the model ID from the receipt (optional field; leave it unchanged if the receipt gave no ID)
@@ -282,13 +293,16 @@ Globally:
 
 jq example (for each successful teammate, replacing N=name) — **validated atomic write**: self-generated UTC timestamp + `jq --arg` (auto-escapes, so a stray ASCII quote in a free-text field can't break the JSON) + write to a temp file → `jq empty` parse-check → back up `.bak` → atomic `mv`; if any step fails, nothing is written and the original file is preserved.
 ```bash
+_root='<project root>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # on Windows, use the jq.exe the installer put there; <project root> = absolute path of the directory containing _agent_team_work_zone/, pasted as is (backslashes are fine)
 info=_agent_team_work_zone/<your_team>/TEAMMATE_INFO.json
 # temp file next to the registry (atomic mv, no shared /tmp name), seeded with cp -p so the registry keeps its file mode
+# revived_count goes up only when the workstation holds a real checkpoint
+grep -q '^_Last updated:' "$(dirname "$info")/teammates/N/working-context.md" 2>/dev/null && inc=1 || inc=0
 tmp="$(mktemp "$(dirname "$info")/.info.XXXXXX")" && cp -p "$info" "$tmp" \
-  && jq --arg name "N" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-   '.active_teammates |= map(if .name == $name then .spawned_at = $ts | .revived_count += 1 | .status = "active" | del(.benched_at, .bench_reason) else . end) | .updated_at = $ts' \
-   "$info" > "$tmp" \
-  && jq empty "$tmp" \
+  && jq --arg name "N" --argjson inc "$inc" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+   '.active_teammates |= map(if .name == $name then .spawned_at = $ts | .revived_count += $inc | .status = "active" | del(.benched_at, .bench_reason) else . end) | .updated_at = $ts' \
+   < "$info" > "$tmp" \
+  && jq empty < "$tmp" \
   && cp "$info" "$info.bak" \
   && mv "$tmp" "$info" || rm -f "$tmp"
 ```
@@ -300,7 +314,7 @@ Do this only for a **no-argument call** (also when the wake set is empty, see St
 
 Decide in this order:
 
-1. `<team dir>/remote_collab.json` does not exist → skip this step. It exists but fails `jq empty` → skip this step, and add a line to Step 5: "remote_collab.json could not be parsed; scheduled checks did not resume".
+1. `<team dir>/remote_collab.json` does not exist → skip this step. It exists but fails `jq empty` (in the same Bash command, put the PATH line first: the first line of this skill's code blocks) → skip this step, and add a line to Step 5: "remote_collab.json could not be parsed; scheduled checks did not resume".
 2. `stopped_at` is not null → skip (the user stopped working together; the watcher is then benched, and a no-argument call does not wake it anyway).
 2b. `watch_mode` is `"script"` (background-script mode) → no teammate is involved; skip items 3–6 below: do items 3 and 4 of the `/remote-collab start` precondition checks; if both pass → start a round of the background watch as in the "Background-script mode" section of `/remote-collab` (watch-stop first, then watch), and add a line to Step 5: "remote collaboration: background check started again (every <script_interval>)"; if either fails → do not start it, and give the reason in Step 5. Item 7 still applies. No `watch_mode`, or `"teammate"` → the existing checks below.
 3. `watcher` is null (manual mode) → skip.
@@ -362,13 +376,13 @@ Step 2's `verify` shows it before spawning, and the spawn prompt tells the teamm
 ### If TEAMMATE_INFO.json is malformed
 
 Stop reactivate, **spawn NO teammate** (avoid leaving a half-broken team), and tell the user "TEAMMATE_INFO.json parse failed". Do not attempt auto-repair — but give **concrete recovery pointers** (the detection point sits after the irreversible restart, so a ready-made restore command materially shortens the outage):
-- If `TEAMMATE_INFO.json.bak` exists and parses (`jq empty <path>.bak`) → show the diff and give the restore command: `cp _agent_team_work_zone/<your_team>/TEAMMATE_INFO.json.bak _agent_team_work_zone/<your_team>/TEAMMATE_INFO.json` (the `.bak` is produced by the validated write path — see Step 4).
+- If `TEAMMATE_INFO.json.bak` exists and parses (`jq empty < <path>.bak`; in the same Bash command, put the PATH line first: the first line of this skill's code blocks) → show the diff and give the restore command: `cp _agent_team_work_zone/<your_team>/TEAMMATE_INFO.json.bak _agent_team_work_zone/<your_team>/TEAMMATE_INFO.json` (the `.bak` is produced by the validated write path — see Step 4).
 - Otherwise fall back to git: `git show HEAD:<relative-path>/TEAMMATE_INFO.json` (confirm it parses, then restore from it), and hand the command to the user.
 - Have the user restore and confirm it parses, then re-run `/reactivate-team`.
 
 ### Terminal / tmux (only read if a spawn reports a tmux error, or you want to tune display/persistence)
 
-> tmux is **not** a requirement for agent teams — in-process mode runs the full team feature set in any terminal. This section is only relevant if you hit the errors below, or want to change display/persistence; the normal flow **needs none of it**.
+> tmux is **not** a requirement for agent teams (Windows has no tmux, so in-process is the only display mode there) — in-process mode runs the full team feature set in any terminal. This section is only relevant if you hit the errors below, or want to change display/persistence; the normal flow **needs none of it**.
 
 **What the two tmux spawn errors mean** (the hard version/environment check is handled by `bootstrap.sh`; this skill does **not** run checks itself):
 - `Failed to create teammate pane: size invalid` → you're inside tmux, but the tmux version is too old (< 3.0). Upgrade tmux ≥ 3.0 (3.6a verified), or exit tmux and use in-process.

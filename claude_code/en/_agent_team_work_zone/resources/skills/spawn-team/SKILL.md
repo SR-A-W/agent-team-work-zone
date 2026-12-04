@@ -4,7 +4,7 @@ description: >
   Structured flow for a team lead to assemble a Claude Code agent team. 6 phases: task
   decomposition → lineup proposal (selected from role_archetypes) → plan-mode gating →
   adversarial check → user confirmation → spawn each teammate via the Agent tool
-  (name must be <slug>-<role>; permission mode inherits the lead, not set per-teammate at spawn) + save team_recipe. After Phase 5 user confirmation, Phase 6 spawns
+  (a registered teammate's name must be <slug>-<role>; permission mode inherits the lead, not set per-teammate at spawn) + save team_recipe. After Phase 5 user confirmation, Phase 6 spawns
   immediately with no additional confirmation. The agent can invoke autonomously; if
   currently a flat workstation, it will first guide through /promote-to-team.
 disable-model-invocation: false
@@ -16,7 +16,7 @@ mode: interactive
 
 This skill helps a **team lead** decompose a complex task into a team lineup, then spawn each teammate via the **Agent tool** (with the `name` parameter).
 
-> ⚠️ **Teammate vs subagent**: when calling the Agent tool, you **must pass the `name` parameter** to create a real teammate (one that joins the current session-level team and can exchange messages); without `name` you only get a regular subagent. `name` **must be of the form `<slug>-<role>` and globally unique** (see the Phase 3 naming convention).
+> ⚠️ **Teammate vs subagent**: when calling the Agent tool, you **must pass the `name` parameter** to create a real teammate (one that joins the current session-level team and can exchange messages). Any call with `name` creates a Claude Code teammate; this skill creates **registered teammates**, so `name` must be `<slug>-<role>` and the teammate must have a workstation and a registry entry. When you only want a one-off result, leave `name` out; see README rule 12. (ATWZ names three kinds of agent: a *registered teammate* has a workstation and a registry entry; a *temporary teammate* is an Agent call with `name` that has neither; a *subagent* is a call without `name`. Claude Code calls both of the first two 'teammates'.) `name` **must be of the form `<slug>-<role>` and globally unique** (see the Phase 3 naming convention).
 >
 > **About `team_name` (CC ≥2.1.178)**: **do not pass `team_name` anymore** — that parameter is now ignored. Each session auto-creates a unique session-level team at startup, and `Agent(name=…)` auto-joins the teammate into it; the teammate is auto-cleaned on exit.
 
@@ -79,13 +79,14 @@ Consult the following resources:
 
 Based on Phase 2 decomposition, **a 3–5 person team is recommended** (at least 2 in quick mode). More than 5 is allowed: Claude Code has no hard limit on the number of teammates; it is only that coordination cost and usage rise with team size. When you go over 5, say so to the user once in the proposal; do not refuse, and do not require anyone to be taken offline first. The subscription-based team size suggestion (the `max_members` paragraph below) still applies as before.
 
-**Team size limit by subscription**: when `model_policy.json` has `max_members` and the lineup (existing teammates included) goes over it, tell the user in Phase 5 "for your subscription I suggest at most <n> teammates; more of them use up your limits faster" and ask them to confirm; if they confirm, go ahead; never refuse outright.
+**Suggested team size by subscription**: when `model_policy.json` has `max_members` and the lineup (existing teammates included) goes over it, tell the user in Phase 5 "for your subscription I suggest at most <n> teammates; more of them use up your limits faster" and ask them to confirm; if they confirm, go ahead; never refuse outright.
 
 For each teammate output:
 - **Role name** (`name`, **must be of the form `<slug>-<role>`, globally unique**):
   - `slug` = this team's workstation name minus the `_team` suffix, a **single token** (no `-`/`_`). E.g. team workstation `architect_team` → slug `architect`.
   - `role` = a short name for the teammate's responsibility, **may contain hyphens**. E.g. `reviewer`, `plan-a-author`.
   - Joined: `architect-reviewer`, `architect-plan-a-author`.
+  - A registered teammate's name must not contain `-tmp-`: that part is reserved for temporary teammates, which are not in the registry (`<slug>-tmp-<task>`).
   - ⚠️ This naming is **load-bearing**: the idle checkpoint hook derives the workstation back from the name via `${name%%-*}_team` (the slug must be a single token with no hyphen for the hook to split it correctly). Legacy nicknames (`Fixer`, `Tracker`) are tolerated only for **existing** teammates; **every new spawn must use `<slug>-<role>`**.
 - **Role source**:
   - Reference a general subagent (Claude Code auto-loads; specify by name at spawn)
@@ -161,7 +162,7 @@ You are <nickname>, a teammate on <team_name>.
 
 ## Step 0 — before reading anything
 Record that you have started:
-date -u +%Y-%m-%dT%H:%M:%SZ > <project_root>/_agent_team_work_zone/<SELF>_team/teammates/<nickname>/.started
+date -u +%Y-%m-%dT%H:%M:%SZ > "<project_root>/_agent_team_work_zone/<SELF>_team/teammates/<nickname>/.started"
 (This lets the lead tell "never started" from "busy". Write this file only here, once per spawn.
 If the write fails, carry on, but end your Ready receipt with " .started write FAILED: <error>".)
 
@@ -251,13 +252,14 @@ Also update the top-level `updated_at`.
 
 > **Validated atomic write**: whether initializing or appending, use `jq` (`--arg`/`--argjson` auto-escapes, so a stray ASCII quote in a free-text field can't break the JSON) + a self-generated UTC timestamp; write to a temp file → `jq empty` parse-check → back up `.bak` → atomic `mv`; if any step fails, nothing is written. **Do not hand-write / hand-edit the JSON** (that bypasses escaping). Example (appending one `$entry`):
 > ```bash
+> _root='<project root>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # on Windows, use the jq.exe the installer put there; <project root> = absolute path of the directory containing _agent_team_work_zone/, pasted as is (backslashes are fine)
 > info=_agent_team_work_zone/<SELF>_team/TEAMMATE_INFO.json
 > # temp file next to the registry (atomic mv, no shared /tmp name), seeded with cp -p so the registry keeps its file mode
 > tmp="$(mktemp "$(dirname "$info")/.info.XXXXXX")" && cp -p "$info" "$tmp" \
 >   && jq --argjson entry '<json object>' --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
 >    '.active_teammates += [$entry] | .updated_at = $ts' \
->    "$info" > "$tmp" \
->   && jq empty "$tmp" && cp "$info" "$info.bak" && mv "$tmp" "$info" || rm -f "$tmp"
+>    < "$info" > "$tmp" \
+>   && jq empty < "$tmp" && cp "$info" "$info.bak" && mv "$tmp" "$info" || rm -f "$tmp"
 > ```
 
 ### 6d. Save team recipe audit record
@@ -327,7 +329,7 @@ Agent(
 **Receipts (model check + no auto-respawn)**: note the current time immediately BEFORE each Agent call (the "spawn time") to the second (e.g. `date -u +%s`; compare it with the `.started` mtime, `stat -c %Y`), then wait for each teammate's `Ready. Model: <name>, ID: <id>` receipt.
 - **Model check**: write the ID into that teammate's entry as `model_resolved` (optional field; same validated jq write as 6c, `| .model_resolved = $mid`). Compare it with the registry `model` and the README model line — an alias (`haiku`/`sonnet`/`opus`/`fable`) matches if the ID contains it, a specific ID must be equal. On a mismatch, **flag it** to the user; edit neither. `Model: not stated` → leave the field unset, report "model unconfirmed". A cross-check, not a guarantee (the ID is self-reported). If the receipt mentions a rules backup, tell the user where it is. If the receipt carries `ACK <id>` (for example `ACK R-20261004-1`), fill those rows in RULES_LEDGER.md.
 - **Unread files**: if a receipt carries `Unread: <file>`, ask the teammate to finish reading that file and confirm before you assign it any work.
-- **No receipt after ~10 minutes**: (1) best-effort, if in tmux split panes: find its `tmuxPaneId` in `~/.claude/teams/<current session-level team>/config.json` and `tmux capture-pane -p -t <id>` — these are Claude Code internals, so if the file/field is missing or the capture fails, skip to (2), and a failed lookup is never evidence about the teammate; a confirmation prompt on screen → ask the user to confirm it there. (2) Check `teammates/<name>/.started`: absent or older than the spawn time → it never started (stuck on a confirmation/permission prompt, or launch failed) — or its step-0 write failed; newer than the spawn time but no receipt → it is working (messages reach it only when its turn ends), wait or check its artifacts. (3) Always tell the user the possible causes; **never respawn automatically** (a same-name respawn while the first is alive yields `<name>-2`). See `/reactivate-team` Step 3.3 for the full procedure.
+- **No receipt after ~10 minutes**: (1) best-effort (skip it on Windows, which has no tmux), if in tmux split panes: find its `tmuxPaneId` in `~/.claude/teams/<current session-level team>/config.json` and `tmux capture-pane -p -t <id>` — these are Claude Code internals, so if the file/field is missing or the capture fails, skip to (2), and a failed lookup is never evidence about the teammate; a confirmation prompt on screen → ask the user to confirm it there. (2) Check `teammates/<name>/.started`: absent or older than the spawn time → it never started (stuck on a confirmation/permission prompt, or launch failed) — or its step-0 write failed; newer than the spawn time but no receipt → it is working (messages reach it only when its turn ends), wait or check its artifacts. (3) Always tell the user the possible causes; **never respawn automatically** (a same-name respawn while the first is alive yields `<name>-2`). See `/reactivate-team` Step 3.3 for the full procedure.
 
 **After all spawns complete**, output a brief confirmation:
 
@@ -343,7 +345,7 @@ Agent(
 
 ## Terminal / tmux (only read if a spawn reports a tmux error, or you want to tune display/persistence)
 
-> tmux is **not** a requirement for agent teams — in-process mode runs the full team feature set in any terminal. This section is only relevant if you hit the errors below, or want to change display/persistence; the normal spawn flow **needs none of it**.
+> tmux is **not** a requirement for agent teams (Windows has no tmux, so in-process is the only display mode there) — in-process mode runs the full team feature set in any terminal. This section is only relevant if you hit the errors below, or want to change display/persistence; the normal spawn flow **needs none of it**.
 
 **What the two tmux spawn errors mean** (the hard version/environment check is handled by `bootstrap.sh`; this skill does **not** run checks itself):
 - `Failed to create teammate pane: size invalid` → you're inside tmux, but the tmux version is too old (< 3.0). Upgrade tmux ≥ 3.0 (3.6a verified), or exit tmux and use in-process.
@@ -394,7 +396,7 @@ Any item missing → do not ask the user; stop and return to /quickstart, which 
 | `## Identity precheck` | Do it. `### Currently a flat workstation` under it should not be reached in quick mode; if it is, stop and return to /quickstart |
 | `## Phase 1: Task context collection` | Skip the follow-up questions; use the `goal` passed in |
 | `## Phase 2: Task decomposition` | With no task, write only "awaiting assignment"; with a task, do it without showing it to the user |
-| `## Phase 3: Lineup proposal` | Use the `lineup` passed in; still check the naming rules; at least 2 members; `plan_mode_gating` is always false; the model comes from the `model` passed in, and `model_policy.json` is not read again; skip the team size limit note (/quickstart already sized the team to the limit) |
+| `## Phase 3: Lineup proposal` | Use the `lineup` passed in; still check the naming rules; at least 2 members; `plan_mode_gating` is always false; the model comes from the `model` passed in, and `model_policy.json` is not read again; skip the suggested team size note (/quickstart already sized the team to the suggested team size) |
 | `## Phase 4: Adversarial check (optional but recommended)` | Skip |
 | `## Phase 5: Display lineup to user + collect feedback` | Skip |
 | `### 6a. Prepare a spawn prompt for each teammate` | **Do it; do not skip.** Use the `project_root` passed in for `<project_root>`; the goal in "Current task" is "None yet. After sending your ready receipt, wait for the lead to assign work; do not start any work on your own." |
@@ -411,5 +413,5 @@ When you change the step headings of this skill, also check that this section, /
 - **3–5 is a recommendation, not a limit**: Claude Code does not limit the number of teammates; more teammates mean higher coordination cost and usage, so when you go over 5, tell the user once; the subscription-based team size suggestion (`max_members`) still applies as before
 - **Dialogue is the black box**: the user interacts with the lead in natural language only; `/spawn-team` is invoked autonomously by the agent, and the user doesn't need to memorize commands
 - **Team recipe is a reusable asset**: for future similar tasks, the lead can first check `team_recipes/` for precedent
-- **Agent tool must carry `name` (`<slug>-<role>`)**: without `name` you only get a regular subagent that cannot join the team or exchange messages; `team_name` is ignored on CC ≥2.1.178 — don't pass it. Phase 5 user agreement = final authorization — call Agent directly, no second confirmation
+- **Agent tool must carry `name` (`<slug>-<role>`)**: any call with `name` creates a Claude Code teammate; this skill creates registered teammates, so `name` must be `<slug>-<role>` with a workstation and a registry entry; for a one-off result leave `name` out (see README rule 12); `team_name` is ignored on CC ≥2.1.178 — don't pass it. Phase 5 user agreement = final authorization — call Agent directly, no second confirmation
 - **`mode: interactive` annotation**: the frontmatter position is reserved; when switching to `autonomous` in the future, extend this file's Phase 7 (start `/loop` + hook)

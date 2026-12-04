@@ -1,0 +1,6 @@
+# Line endings for the work zone. On Windows, git with core.autocrlf=true would otherwise check these
+# files out with CRLF: bash cannot run a CRLF .sh, and the scripts read Markdown front matter and JSON.
+*.sh   text eol=lf
+*.md   text eol=lf
+*.json text eol=lf
+*.conf text eol=lf

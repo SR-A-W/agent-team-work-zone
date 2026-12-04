@@ -13,7 +13,7 @@ allowed-tools: Read Write Edit Glob Grep Bash ToolSearch TaskStop
 
 ## 何时用
 
-Claude Code 对成员数没有硬上限，空闲的成员本身也不花用量。当某个 teammate **当前阶段用不上**时，把它 bench 掉，省下两样：重启后无参 `/reactivate-team` 不会唤醒它（每唤醒一人，恢复约花 7–8 万 token）；它也不再收到空闲检查提醒。工位、文档、档案全部保留，日后随时单独唤回。
+Claude Code 对成员数没有硬上限，空闲的成员本身也不花用量。当某个 teammate **当前阶段用不上**时，把它 bench 掉，省下两样：重启后无参 `/reactivate-team` 不会唤醒它（每唤醒一人，恢复至少约花 7–8 万 token）；它也不再收到空闲检查提醒。工位、文档、档案全部保留，日后随时单独唤回。
 
 - **bench vs remove**：`/remove-teammate` = 永久下岗（移入 `offboarded_teammates`、精简档案、语义"任务完成不再回来"）；`/bench-teammate` = 临时下线（**留在** `active_teammates`、`status=benched`、全量档案、语义"还会回来"）。
 - **唤回是 lead 的常驻判断**（见 README 工作守则）：任何时候（尤其派活 / 开始某任务前）发现需要某个 benched 专长，向用户提议、经同意后用 `/reactivate-team <name>` 唤回。
@@ -102,6 +102,7 @@ You do not need to send any structured shutdown reply: once you answer
 
 jq 示例（如果可用）——**带校验的原子写入**：`jq --arg` 自动转义（杜绝自由文本里的 ASCII 引号破坏 JSON）+ self-gen UTC 时间戳，写临时文件 → `jq empty` 解析校验 → 备份 `.bak` → 原子 `mv`；任一步失败即不落盘。**不要手写/手改 JSON**。
 ```bash
+_root='<项目根>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # Windows 上用安装程序放的 jq.exe；<项目根> 填包含 _agent_team_work_zone/ 的目录的绝对路径，原样粘贴（反斜杠写法也可以）
 name="<name>"
 reason="<下线原因>"
 ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -112,8 +113,8 @@ tmp="$(mktemp "$(dirname "$info")/.info.XXXXXX")" && cp -p "$info" "$tmp" \
   .active_teammates |= map(
     if .name == $n then .status = "benched" | .benched_at = $ts | .bench_reason = $r else . end
   ) | .updated_at = $ts
-' "$info" > "$tmp" \
-  && jq empty "$tmp" \
+' < "$info" > "$tmp" \
+  && jq empty < "$tmp" \
   && cp "$info" "$info.bak" \
   && mv "$tmp" "$info" || rm -f "$tmp"
 ```

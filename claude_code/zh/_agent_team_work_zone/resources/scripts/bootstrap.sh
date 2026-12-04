@@ -24,6 +24,7 @@
 #   bash _agent_team_work_zone/resources/scripts/bootstrap.sh --reconfigure
 #       (on an existing install: ask the install-time questions again; nothing under
 #        _agent_team_work_zone/ is changed — this is what `npx agent-team-work-zone config` runs)
+#   Add --allow-home to run even when the project root is your home folder (otherwise it stops there).
 #
 # 开发环境（在 agent-team-work-zone 仓库内 dogfood）:
 #   cd /path/to/agent-team-work-zone
@@ -38,14 +39,28 @@ TEMPLATE_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # shellcheck source=./migrations/common.sh
 . "$SCRIPT_DIR/migrations/common.sh"
 PROJECT_ROOT="${PROJECT_ROOT:-$(pwd)}"
+# Windows（Git Bash）：PowerShell 安装程序把 jq.exe 放在 <项目>/.claude/bin，这里把它加进 PATH
+# （hook 脚本里有同样几行）。Linux/macOS 上一般没有这个目录，什么都不做。
+if _atwz_bin="$(CDPATH= cd -- "$PROJECT_ROOT/.claude/bin" 2>/dev/null && pwd)"; then
+    case "$(uname -s 2>/dev/null)" in
+        MINGW*|MSYS*|CYGWIN*) PATH="/usr/bin:$_atwz_bin:$PATH" ;;
+        *) PATH="$_atwz_bin:$PATH" ;;
+    esac
+fi
+unset _atwz_bin
 
 # --reconfigure: re-run the install-time questions on an existing install (see Usage).
+# --allow-home: run even when the project root is your home folder (see step 0; exported as
+# ATWZ_ALLOW_HOME=1).
 ATWZ_RECONFIGURE=0
-case "${1:-}" in
-    "") ;;
-    --reconfigure) ATWZ_RECONFIGURE=1 ;;
-    *) echo "未知参数：$1（唯一可用的参数是 --reconfigure）" >&2; exit 2 ;;
-esac
+for _arg in "$@"; do
+    case "$_arg" in
+        "") ;;
+        --reconfigure) ATWZ_RECONFIGURE=1 ;;
+        --allow-home) export ATWZ_ALLOW_HOME=1 ;;
+        *) echo "未知参数：$_arg（可用的参数是 --reconfigure 和 --allow-home）" >&2; exit 2 ;;
+    esac
+done
 # How to ask the install-time questions again later (printed where a question is skipped).
 RESETUP_CMD="npx agent-team-work-zone config（源码安装：bash _agent_team_work_zone/resources/scripts/bootstrap.sh --reconfigure）"
 
@@ -55,6 +70,17 @@ echo "=================================================="
 echo "Template: $TEMPLATE_ROOT"
 echo "Project:  $PROJECT_ROOT"
 echo ""
+
+# --- 0. Not the home folder (before anything is written) ---
+# home_check is in migrations/common.sh (sourced above). Install wording also for --reconfigure.
+# Skipped with --allow-home or ATWZ_ALLOW_HOME=1 (exported by the entry points' --allow-home).
+_hc_text=(
+    "⚠ 检测到安装目录就是你的 home 目录："
+    "  装在这里，项目级的 .claude/ 就是用户级的 ~/.claude/：框架的设置、hooks 和技能会对这台机器上的每一个 Claude Code session 生效，与框架同名的个人技能和 agent 会被覆盖、没有备份。"
+    "  强烈建议装到一个单独的目录，例如你的项目目录，或新建的 ~/my-team。"
+    "  安装已停止。仍要装在这里，请加上 --allow-home 重新运行（或先设置环境变量 ATWZ_ALLOW_HOME=1）。"
+)
+home_check "$PROJECT_ROOT" "${_hc_text[@]}" || exit 1
 
 # --- 1. Claude Code version check ---
 # This is the NEW-version template (claude_code/), adapted to the 2.1.178 agent-teams
@@ -294,7 +320,7 @@ EOF
         RESOLVED="$(mktemp)"
         sed "s|{{TEMPLATE_REL}}|${TEMPLATE_ROOT#$PROJECT_ROOT/}|g" "$HOOKS_TEMPLATE" > "$RESOLVED"
         TMP="$(mktemp)"
-        jq -s '.[0] * .[1]' "$SETTINGS_JSON" "$RESOLVED" >"$TMP"
+        cat "$SETTINGS_JSON" "$RESOLVED" | jq -s '.[0] * .[1]' >"$TMP"
         # cat > (not mv): keep the mode the file was created with (umask), not mktemp's 600.
         cat "$TMP" > "$SETTINGS_JSON"; rm -f "$TMP"
         rm -f "$RESOLVED"
@@ -325,7 +351,7 @@ else
                 [ (.hooks // {}) as $h
                   | ("SessionStart", "TeammateIdle", "SessionEnd") as $e
                   | ($h[$e] // [])[] | (.hooks // [])[] | (.command // "")
-                  | select(contains($rel) | not) ] | length' "$SETTINGS_JSON" 2>/dev/null || echo 0)"
+                  | select(contains($rel) | not) ] | length' < "$SETTINGS_JSON" 2>/dev/null || echo 0)"
             if [ "${USER_HOOKS:-0}" != "0" ]; then
                 SETTINGS_BAK="$SETTINGS_JSON.bak.$(date -u +%Y%m%d%H%M%S)"
                 cp -p "$SETTINGS_JSON" "$SETTINGS_BAK"
@@ -334,7 +360,7 @@ else
 
         # Write merged results back with cat > (not mv): settings.json keeps its mode.
         TMP="$(mktemp)"
-        jq '.env = (.env // {}) | .env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS = "1"' "$SETTINGS_JSON" >"$TMP"
+        jq '.env = (.env // {}) | .env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS = "1"' < "$SETTINGS_JSON" >"$TMP"
         cat "$TMP" > "$SETTINGS_JSON"; rm -f "$TMP"
         echo "  ↻ merged CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 into existing $SETTINGS_JSON"
 
@@ -343,7 +369,7 @@ else
             RESOLVED="$(mktemp)"
             sed "s|{{TEMPLATE_REL}}|$TEMPLATE_REL|g" "$HOOKS_TEMPLATE" > "$RESOLVED"
             TMP="$(mktemp)"
-            jq -s '.[0] * .[1]' "$SETTINGS_JSON" "$RESOLVED" >"$TMP"
+            cat "$SETTINGS_JSON" "$RESOLVED" | jq -s '.[0] * .[1]' >"$TMP"
             cat "$TMP" > "$SETTINGS_JSON"; rm -f "$TMP"
             rm -f "$RESOLVED"
             echo "  ↻ merged teammate-persistence hooks into $SETTINGS_JSON"
@@ -537,7 +563,7 @@ else
                 if [ "$HAS_JQ" -eq 1 ]; then
                     if [ -f "$GLOBAL_SETTINGS" ]; then
                         TMP="$(mktemp)"
-                        jq '.teammateMode = "auto"' "$GLOBAL_SETTINGS" >"$TMP" && mv "$TMP" "$GLOBAL_SETTINGS"
+                        jq '.teammateMode = "auto"' < "$GLOBAL_SETTINGS" >"$TMP" && mv "$TMP" "$GLOBAL_SETTINGS"
                     else
                         printf '{\n  "teammateMode": "auto"\n}\n' >"$GLOBAL_SETTINGS"
                     fi
@@ -551,7 +577,7 @@ else
                 if [ "$HAS_JQ" -eq 1 ]; then
                     if [ -f "$GLOBAL_SETTINGS" ]; then
                         TMP="$(mktemp)"
-                        jq '.teammateMode = "in-process"' "$GLOBAL_SETTINGS" >"$TMP" && mv "$TMP" "$GLOBAL_SETTINGS"
+                        jq '.teammateMode = "in-process"' < "$GLOBAL_SETTINGS" >"$TMP" && mv "$TMP" "$GLOBAL_SETTINGS"
                     else
                         printf '{\n  "teammateMode": "in-process"\n}\n' >"$GLOBAL_SETTINGS"
                     fi
@@ -595,7 +621,7 @@ else
                 if [ "$HAS_JQ" -eq 1 ]; then
                     if [ -f "$GLOBAL_SETTINGS" ]; then
                         TMP="$(mktemp)"
-                        jq '.permissions.defaultMode = "auto"' "$GLOBAL_SETTINGS" >"$TMP" && mv "$TMP" "$GLOBAL_SETTINGS"
+                        jq '.permissions.defaultMode = "auto"' < "$GLOBAL_SETTINGS" >"$TMP" && mv "$TMP" "$GLOBAL_SETTINGS"
                     else
                         printf '{\n  "permissions": {\n    "defaultMode": "auto"\n  }\n}\n' >"$GLOBAL_SETTINGS"
                     fi

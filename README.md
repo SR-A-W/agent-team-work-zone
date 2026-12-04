@@ -102,6 +102,8 @@ For any project with real complexity, we **strongly recommend team mode**. A tea
 
 ### 2. Install into your project
 
+> ⚠ Don't install in your home directory (on Linux, macOS and Windows alike): the project's `.claude/` would be your user-level `~/.claude/`, so the framework's settings and hooks would apply to every Claude Code session on the machine. For a team with no particular project, make a directory such as `~/my-team` and install there.
+
 #### Option 1: npm (recommended)
 
 From your project directory (it must already exist):
@@ -142,7 +144,7 @@ bash _agent_team_work_zone/install.sh
 > - workstation (each agent's folder in the work zone) paths are resolved from the project root, so checkpoints and reactivation (`/reactivate-team`) look in the wrong place;
 > - teammates start in the lead's current directory — if the lead runs in the wrong directory (or its shell has moved into a subdirectory), its teammates start there too and their relative paths fail.
 >
-> So: `cd /path/to/your/project`, then run `claude`. Using your home directory *as* the project is fine, as long as `_agent_team_work_zone/` is directly inside it and you start Claude there. We still strongly recommend a project-specific agent team work zone inside the project directory, with its own separate Claude Code session.
+> So: `cd /path/to/your/project`, then run `claude`. We strongly recommend a project-specific agent team work zone inside each project directory, with its own separate Claude Code session.
 
 ### 3. What the installer sets up
 
@@ -232,7 +234,7 @@ npx agent-team-work-zone@latest upgrade
 - Only the framework's own files are updated, and the skills and hooks in `.claude/` are refreshed. Your agents' work is not touched: their checkpoints, journals and to-do lists, the documents in the meeting room, the team registries and `settings.conf` stay as they are. (The rules section that the framework maintains inside each agent's README is updated.)
 - An upgrade to a new major version asks you to confirm. Without a terminal, add `--yes` (with `upgrade.sh`, set `ATWZ_ASSUME_YES=1`).
 - An upgrade does not ask the install questions again: the teammate display mode and auto permission mode keep their current settings, and no optional `CLAUDE.md` section is added.
-- **After any upgrade, restart your Claude Code sessions: before restarting, have the lead run `/prepare-restart`; after restarting, run `/reactivate-team` for each running team.** Sessions and teammates that were already running may still be using the skills as they were loaded when they started: we have seen running teammates keep following the old `/checkpoint` steps after an upgrade until they were started again.
+- **After any upgrade, restart your Claude Code sessions: before restarting, tell the lead you are about to restart and wait until it says you can; after restarting, run `/reactivate-team` for each running team.** Sessions and teammates that were already running may still be using the skills as they were loaded when they started: we have seen running teammates keep following the old `/checkpoint` steps after an upgrade until they were started again.
 
 When a Claude Code session starts in your project, it shows a short notice with these commands if a newer version has been published. The lookup runs in the background at most once a day and never delays the session. Once a newer version has been found, the notice appears from the next session start on, and at every start until you upgrade. If a lookup fails, the version found last time is used; if none has ever succeeded, nothing is shown. To turn the notice off, set `ATWZ_UPDATE_CHECK=0`, or create the file `_agent_team_work_zone/.no_update_check` (commit it to turn it off for everyone on the project).
 
@@ -256,7 +258,7 @@ It asks the install questions again on the version you already have; it does not
 | Skill | Purpose |
 |---|---|
 | `/reactivate-team` | Restore the whole team from checkpoints after a resume |
-| `/prepare-restart` | Before a restart, an upgrade or a shutdown: has every online teammate checkpoint, checks each file, and only then says it is safe to restart |
+| `/prepare-restart` (the lead runs it by itself; you do not type it) | When you say you are about to restart, upgrade or shut down, the lead first has every online teammate checkpoint, checks each file, and only then says it is safe to restart |
 | `/check-inbox` | Process meeting room / roundtable messages for this agent |
 | `/quickstart` | Build a first team in one command: looks at the project, chooses the team, spawns it, and proposes a first task (recommended for first-time use) |
 | `/onboard` | Create a flat or team-lead workstation for a new agent, choosing the roles yourself (once you are familiar) |

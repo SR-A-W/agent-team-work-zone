@@ -42,7 +42,7 @@ Consult:
 ```
 ## New teammate proposal
 
-- **name**: <slug>-<role> (**must** be `<slug>-<role>` format: slug = this team's workstation name minus `_team`, a single token with no hyphen; role may contain hyphens. E.g. `architect-reviewer`. Globally unique)
+- **name**: <slug>-<role> (**must** be `<slug>-<role>` format: slug = this team's workstation name minus `_team`, a single token with no hyphen; role may contain hyphens. E.g. `architect-reviewer`. Globally unique) (This format applies to registered teammates only; a temporary teammate, which is not in the registry, is named `<slug>-tmp-<task>` and does not go through this skill. A registered teammate's name must not contain `-tmp-`; that part is reserved for temporary teammates.) (ATWZ names three kinds of agent: a *registered teammate* has a workstation and a registry entry; a *temporary teammate* is an Agent call with `name` that has neither; a *subagent* is a call without `name`. Claude Code calls both of the first two 'teammates'.)
 - **Role source**: <subagent name / role_archetype path / original>
 - **Model**: <haiku / sonnet / opus / fable> (by default `member_model` from this team's `model_policy.json`; sonnet without that file; what the user names wins; `fable` only when the user names it, and first tell the user: a teammate session on Fable may need pay-as-you-go usage, which shows a consent prompt; with no answer in 5 minutes the turn is dropped and the teammate is stuck)
 - **Plan-mode gating**: <YES / NO>
@@ -55,7 +55,7 @@ Consult:
 Do you agree to add this teammate?
 ```
 
-**Team size limit by subscription**: when `model_policy.json` has `max_members` and adding this teammate goes over it, add one sentence to the proposal: "for your subscription I suggest at most <n> teammates; more of them use up your limits faster", and ask the user to confirm; if they confirm, go ahead; never refuse outright.
+**Suggested team size by subscription**: when `model_policy.json` has `max_members` and adding this teammate goes over it, add one sentence to the proposal: "for your subscription I suggest at most <n> teammates; more of them use up your limits faster", and ask the user to confirm; if they confirm, go ahead; never refuse outright.
 
 Proceed to Phase 4 only after explicit user consent.
 
@@ -64,6 +64,8 @@ Proceed to Phase 4 only after explicit user consent.
 ### 4a. Create teammate workstation directory + 5 skeleton files
 
 Path: `_agent_team_work_zone/<SELF>_team/teammates/<teammate-name>/`
+
+**First check whether the workstation already exists** (for example its registry entry was removed, the workstation was kept, and the teammate is now being added back): note what `revived_count` should be first (`revived_count` goes up by 1 only when the teammate's working-context.md is a real checkpoint, that is, it contains a line starting with `_Last updated:` (the placeholder created before a spawn has no such line). So: a real checkpoint already in the workstation → 1, otherwise 0), then go on. If the workstation exists, overwrite none of its files and create only the missing ones, so its earlier checkpoint and the role text in its README are kept.
 
 Create 5 files (the 5 teammate self-maintained files mandated by Rule 13):
 
@@ -92,7 +94,7 @@ Append an entry to the `active_teammates` array in `_agent_team_work_zone/<SELF>
   "plan_mode_gating": <true|false>,
   "scope": "<scope summary>",
   "spawned_at": "<ISO8601 current time>",
-  "revived_count": 0,
+  "revived_count": 0,   // the value noted at the start of 4a: 1 when the workstation already holds a real checkpoint
   "status": "active"
 }
 ```
@@ -101,13 +103,14 @@ Also update the top-level `updated_at`.
 
 jq example (if available) — **validated atomic write**: `jq --argjson` auto-escapes (so a stray ASCII quote in a free-text field can't break the JSON) + a self-generated UTC timestamp; write to a temp file → `jq empty` parse-check → back up `.bak` → atomic `mv`; if any step fails, nothing is written and the original file is preserved. **Do not hand-write / hand-edit the JSON.**
 ```bash
+_root='<project root>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # on Windows, use the jq.exe the installer put there; <project root> = absolute path of the directory containing _agent_team_work_zone/, pasted as is (backslashes are fine)
 info=_agent_team_work_zone/<SELF>_team/TEAMMATE_INFO.json
 # temp file next to the registry (atomic mv, no shared /tmp name), seeded with cp -p so the registry keeps its file mode
 tmp="$(mktemp "$(dirname "$info")/.info.XXXXXX")" && cp -p "$info" "$tmp" \
   && jq --argjson entry '<json object>' --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
    '.active_teammates += [$entry] | .updated_at = $ts' \
-   "$info" > "$tmp" \
-  && jq empty "$tmp" \
+   < "$info" > "$tmp" \
+  && jq empty < "$tmp" \
   && cp "$info" "$info.bak" \
   && mv "$tmp" "$info" || rm -f "$tmp"
 ```
@@ -121,7 +124,7 @@ I want to add a new teammate to the existing <SELF> team:
 
 <nickname> (model: <model>)
 Step 0 for the new teammate — before reading anything, record that you have started:
-date -u +%Y-%m-%dT%H:%M:%SZ > <project_root>/_agent_team_work_zone/<SELF>_team/teammates/<nickname>/.started
+date -u +%Y-%m-%dT%H:%M:%SZ > "<project_root>/_agent_team_work_zone/<SELF>_team/teammates/<nickname>/.started"
 (Lets the lead tell "never started" from "busy". Write it only here, once per spawn. If the write
 fails, carry on, but end the Ready receipt with " .started write FAILED: <error>".)
 Role definition: <reference or filled content>
@@ -133,6 +136,7 @@ Your workstation is at <project_root>/_agent_team_work_zone/<SELF>_team/teammate
 — README/working-context/completed/TODO/commitments — already initialized by the lead).
 Maintain it per Rule 13: call /checkpoint to update working-context.md before going idle,
 when prompted, and after task completion.
+[Add only when 4a found a real checkpoint already in the workstation: Your workstation already holds your previous checkpoint. Before starting, read working-context.md: Part A in full, then the recent Part B entries. If Part B says older entries were moved to working-context.archive.md, do not read that file now; open it only when you need to look up an earlier decision, by date.]
 
 Its output is written to <project_root>/_agent_team_work_zone/<SELF>_team/roundtable/, collaborating with other
 teammates via mailbox; to message the lead, use SendMessage addressed to `team-lead`.
@@ -186,7 +190,7 @@ Next: send spawn prompt to Claude Code agent-team mechanism
 
 **After the spawn — receipt (same handling as `/spawn-team` 6e)**: the spawn time is the time you noted immediately BEFORE spawning to the second (e.g. `date -u +%s`; compare it with the `.started` mtime, `stat -c %Y`); wait for `Ready. Model: <name>, ID: <id>`.
 - **Model check**: write the ID into the new entry as `model_resolved` (optional field; validated jq write as in 4b, `| .model_resolved = $mid` on the matching entry). Compare with the registry `model` and the README model line (an alias `haiku`/`sonnet`/`opus`/`fable` matches if the ID contains it; a specific ID must be equal); on a mismatch **flag it** to the user, edit neither. `Model: not stated` → leave it unset, report "model unconfirmed". A cross-check, not a guarantee.
-- **No receipt after ~10 minutes**: (1) best-effort tmux pane check (`tmuxPaneId` in `~/.claude/teams/<current session-level team>/config.json` → `tmux capture-pane -p -t <id>`; these are Claude Code internals — on any failure skip to (2), and a failed lookup is never evidence); a confirmation prompt on screen → ask the user to confirm it there. (2) `teammates/<name>/.started` absent or older than the spawn time → never started (or its step-0 write failed); newer but no receipt → working (messages reach it only when its turn ends), wait or check its artifacts. (3) Tell the user the possible causes; **never respawn automatically**. Full procedure: `/reactivate-team` Step 3.3.
+- **No receipt after ~10 minutes**: (1) best-effort tmux pane check (skip it on Windows, which has no tmux; `tmuxPaneId` in `~/.claude/teams/<current session-level team>/config.json` → `tmux capture-pane -p -t <id>`; these are Claude Code internals — on any failure skip to (2), and a failed lookup is never evidence); a confirmation prompt on screen → ask the user to confirm it there. (2) `teammates/<name>/.started` absent or older than the spawn time → never started (or its step-0 write failed); newer but no receipt → working (messages reach it only when its turn ends), wait or check its artifacts. (3) Tell the user the possible causes; **never respawn automatically**. Full procedure: `/reactivate-team` Step 3.3.
 
 ## Notes
 

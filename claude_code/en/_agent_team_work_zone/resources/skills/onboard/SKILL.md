@@ -123,7 +123,7 @@ _agent_team_work_zone/<english_name>_team/
 ├── notes.md
 ├── TODO.md / ACTIVE_JOBS.md / COMPLETED_JOBS.md
 ├── TEAMMATE_INFO.json       ← Team registry (initialize with empty active_teammates)
-├── model_policy.json        ← default teammate model, team size limit, suggestions for the lead (see "Choose the teammate model" below)
+├── model_policy.json        ← default teammate model, suggested team size, suggestions for the lead (see "Choose the teammate model" below)
 ├── roundtable/              ← Department-internal communication
 │   └── README.md            ← Derived from project template or meeting_room README
 ├── archive/                 ← Department-internal archive
@@ -160,7 +160,7 @@ Which model the teammates use and how many there can be depends on the user's su
 
    Default plan:
 
-   | `tier` | Teammate model | Max teammates | Model suggested for the lead | Effort suggested for the lead |
+   | `tier` | Teammate model | Suggested team size | Model suggested for the lead | Effort suggested for the lead |
    |---|---|---|---|---|
    | `pro` | `haiku` | 2 | `sonnet` | `medium` |
    | `max_5x` | `sonnet` | 4 | `opus` | `medium` |
@@ -168,7 +168,7 @@ Which model the teammates use and how many there can be depends on the user's su
    | `team` | `sonnet` | 4 | `opus` | `medium` |
    | `api` / `unknown` | `sonnet` | 5 | no suggestion | no suggestion |
 
-   Conservative plan (team size limit as in the default plan):
+   Conservative plan (suggested team size as in the default plan):
 
    | `tier` | Teammate model | Model suggested for the lead | Effort suggested for the lead |
    |---|---|---|---|
@@ -202,17 +202,18 @@ Which model the teammates use and how many there can be depends on the user's su
 4. Write the result to `_agent_team_work_zone/<english_name>_team/model_policy.json` (fields in `docs/model_policy_schema.md`) with a validated write; never hand-edit the JSON (if any step fails, the temporary file is removed):
 
    ```bash
+   _root='<project root>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # on Windows, use the jq.exe the installer put there; <project root> = absolute path of the directory containing _agent_team_work_zone/, pasted as is (backslashes are fine)
    policy=_agent_team_work_zone/<english_name>_team/model_policy.json
    ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
    tmp="$(mktemp "$(dirname "$policy")/.policy.XXXXXX")" \
      && jq -n --arg tier "<tier>" --arg src "<source>" --arg choice "<default|conservative|custom>" \
-          --arg mm "<teammate model>" --argjson max <max teammates> \
+          --arg mm "<teammate model>" --argjson max <suggested team size> \
           --argjson lm '<"sonnet" / "opus" or null>' --argjson le '<"low" / "medium" / "high" or null>' --arg ts "$ts" '
         {schema_version: 1, tier: $tier, tier_source: $src, choice: $choice,
          member_model: $mm, max_members: $max,
          lead_model_suggested: $lm, lead_effort_suggested: $le,
          decided_by: "onboard (user confirmed)", detected_at: $ts, updated_at: $ts}' > "$tmp" \
-     && jq empty "$tmp" && mv "$tmp" "$policy" && chmod 644 "$policy" || rm -f "$tmp"
+     && jq empty < "$tmp" && mv "$tmp" "$policy" && chmod 644 "$policy" || rm -f "$tmp"
    ```
 
    `source` contains only field names and values; never write the raw output of `claude auth status` into any file or message. Afterwards, `/spawn-team`'s lineup proposal fills in the default model from this file, and the user can still change it when confirming the lineup.
@@ -220,7 +221,7 @@ Which model the teammates use and how many there can be depends on the user's su
 README.md must contain all flat-version sections **plus** the following team-lead-specific sections:
 
 - **Team scope of responsibility** — what area this team covers / typical task types / boundaries
-- **Team management** — guide to using `/spawn-team`, `/evaluate-team`, `/add-teammate`, `/remove-teammate`; state that before spawning teammates the lead reads this team's `model_policy.json` and proposes the lineup with its teammate model and team size limit
+- **Team management** — guide to using `/spawn-team`, `/evaluate-team`, `/add-teammate`, `/remove-teammate`; state that before spawning teammates the lead reads this team's `model_policy.json` and proposes the lineup with its teammate model and suggested team size
 - **Switching a teammate's model or effort** — the "Switching a teammate's model or effort" part at the end of this file's "Quick mode" section, word for word (in the normal flow and in quick mode alike)
 - **Context preservation principle** (i.e. rule 12):
 
@@ -313,6 +314,7 @@ Teammates do not use `fable` by default: a teammate session on Fable may need pa
 2. After its confirmation, end its session with TaskStop (`task_id` set to its name), as in `/bench-teammate` Step 3, including its fallback. After stopping it, send it no more messages (a message restarts it with its old conversation); go straight on to step 3. Its status in the registry stays `active`; do not change it to `benched`.
 3. Change its `model` in the registry to the target model (validated atomic write):
    ```bash
+   _root='<project root>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # on Windows, use the jq.exe the installer put there; <project root> = absolute path of the directory containing _agent_team_work_zone/, pasted as is (backslashes are fine)
    name="<member name>"
    model="opus"
    ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -320,8 +322,8 @@ Teammates do not use `fable` by default: a teammate session on Fable may need pa
    tmp="$(mktemp "$(dirname "$info")/.info.XXXXXX")" && cp -p "$info" "$tmp" \
      && jq --arg n "$name" --arg m "$model" --arg ts "$ts" '
      .active_teammates |= map(if .name == $n then .model = $m else . end) | .updated_at = $ts
-   ' "$info" > "$tmp" \
-     && jq empty "$tmp" \
+   ' < "$info" > "$tmp" \
+     && jq empty < "$tmp" \
      && cp "$info" "$info.bak" \
      && mv "$tmp" "$info" || rm -f "$tmp"
    ```
@@ -330,14 +332,15 @@ Teammates do not use `fable` by default: a teammate session on Fable may need pa
 
 For "future teammates" or "all teammates", first change `model_policy.json` (if the file does not exist, skip this and only do the five steps):
 ```bash
+_root='<project root>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # on Windows, use the jq.exe the installer put there; <project root> = absolute path of the directory containing _agent_team_work_zone/, pasted as is (backslashes are fine)
 model="<new model>"
 ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 policy=_agent_team_work_zone/<slug>_team/model_policy.json
 tmp="$(mktemp "$(dirname "$policy")/.policy.XXXXXX")" && cp -p "$policy" "$tmp" \
   && jq --arg m "$model" --arg ts "$ts" '
   .member_model = $m | .choice = "custom" | .decided_by = "user request" | .updated_at = $ts
-' "$policy" > "$tmp" \
-  && jq empty "$tmp" \
+' < "$policy" > "$tmp" \
+  && jq empty < "$tmp" \
   && mv "$tmp" "$policy" || rm -f "$tmp"
 ```
 

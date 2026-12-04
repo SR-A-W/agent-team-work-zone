@@ -136,6 +136,19 @@ if [ ! -d "$TARGET_DIR" ] || [ "$(basename "$TARGET_DIR")" != "_agent_team_work_
     exit 1
 fi
 
+# --- 0. Home folder (before the version check and any migration) ---
+# The zone-root upgrade.sh and the npm CLI check first; an older zone-root upgrade.sh does not, so
+# check here too, before anything outside .upgrade/ is changed. Skipped with ATWZ_ALLOW_HOME=1
+# (exported by --allow-home on the entry points; the only way past it for an older upgrade.sh).
+# Stop: empty the staging area, exit 1; VERSION and the framework untouched.
+_hc_text=(
+    "⚠ This install is in your home directory: "
+    "  Installed here, the project's .claude/ is your user-level ~/.claude/: the framework's settings, hooks and skills apply to every Claude Code session on this machine, and personal skills and agents with the same names are overwritten with no backup."
+    "  We strongly recommend a separate directory instead, such as your project directory or a new ~/my-team."
+    "  Upgrade stopped. To upgrade here anyway, set ATWZ_ALLOW_HOME=1 and re-run, for example: ATWZ_ALLOW_HOME=1 bash _agent_team_work_zone/upgrade.sh"
+)
+home_check "$(cd "$TARGET_DIR/.." && pwd)" "${_hc_text[@]}" || { clean_staging; exit 1; }
+
 # --- 1. Resolve source version ---
 SRC_VERSION_FILE="$UPGRADE_DIR/VERSION"
 if [ ! -f "$SRC_VERSION_FILE" ]; then
@@ -354,6 +367,6 @@ print_header "Upgrade complete: $TGT_VER → $SRC_VER"
 echo ""
 echo "Next steps:"
 echo "  1. Review the CHANGELOG:   $TARGET_DIR/CHANGELOG.md"
-echo "  2. Before restarting, have the lead run /prepare-restart (if the lead's session does not have that skill yet, have each teammate run /checkpoint as before); after restarting, run /reactivate-team for each running team:"
+echo "  2. Restart Claude Code: before restarting, tell the lead you are about to restart and wait until it says you can; after restarting, run /reactivate-team for each running team:"
 echo "     sessions and teammates that were already running may still be using the old skills."
 echo ""

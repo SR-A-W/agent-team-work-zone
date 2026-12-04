@@ -17,7 +17,7 @@ _agent_team_work_zone/<team_name>/TEAMMATE_INFO.json
 | 操作 | 写 | 读 |
 |---|---|---|
 | `/spawn-team` | ✅ 初始化或覆写 `active_teammates` 数组；按各 teammate 的 Ready 回执写 `model_resolved` | - |
-| `/add-teammate` | ✅ append 到 `active_teammates`；按 Ready 回执写 `model_resolved` | - |
+| `/add-teammate` | ✅ append 到 `active_teammates`（工位里已有真的 checkpoint 时 `revived_count` 写 1）；按 Ready 回执写 `model_resolved` | - |
 | `/remove-teammate` | ✅ 把成员从 `active_teammates` 移到 `offboarded_teammates` | - |
 | `/bench-teammate` | ✅ 把成员 `status` 置 `benched`、写 `benched_at`/`bench_reason`（**留在** `active_teammates`） | - |
 | `/reactivate-team` | ✅ 更新 `revived_count`、`spawned_at`、`status`、`model_resolved`；`<name>` 唤回 benched 时清 `benched_at`/`bench_reason` | ✅ |
@@ -84,7 +84,7 @@ _agent_team_work_zone/<team_name>/TEAMMATE_INFO.json
 | `plan_mode_gating` | boolean | Spawn 时是否启用 plan-mode gating |
 | `scope` | string | 作用域的简要描述（纯供人类参考，不是机器解析字段）。**自由文本字段不得含 ASCII 双引号 `"`**——它会破坏 JSON；需要引号时用 「」/『』/中文引号（对 zh/ja team 零表达损失）。同理保持简短（稳定的作用域范围描述），不要塞进逐条进度叙述（那属于 `working-context.md`，Markdown、坏了也无害） |
 | `spawned_at` | ISO8601 string | 最初 spawn 时间 |
-| `revived_count` | integer | 被 /reactivate-team 重建过的次数。首次 spawn 为 0 |
+| `revived_count` | integer | 这个成员从已有的 checkpoint 被重新派生的次数，不论是 /reactivate-team、/add-teammate 还是 /quickstart 派生的。`revived_count` 只在成员工位下的 working-context.md 是一份真的 checkpoint 时才加 1；真的 checkpoint 指文件里有一行以 `_Last updated:` 开头（派生前建的骨架占位文件没有这一行）。首次派生为 0 |
 | `status` | string | 见下方状态枚举 |
 | `benched_at` | ISO8601 string | **可选**，仅当 `status=benched` 时存在：被 /bench-teammate 临时下线的时间。唤回时删除 |
 | `bench_reason` | string | **可选**，仅当 `status=benched` 时存在：下线原因（人类可读一句话）。唤回时删除 |

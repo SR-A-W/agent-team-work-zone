@@ -75,6 +75,8 @@ _agent_team_work_zone/
 
 ## 如何升级
 
+> ⚠ 不要装在 home 目录里（Linux、macOS、Windows 都一样）：那样项目级的 `.claude/` 就是用户级的 `~/.claude/`，框架的设置和 hooks 会作用于这台机器上的每一个 Claude Code session。没有具体项目时，新建一个目录（例如 `~/my-team`）装在那里。
+
 ### 推荐方式：一键脚本
 
 在你的项目根目录（含 `_agent_team_work_zone/` 那一级）跑：
@@ -131,7 +133,7 @@ UPGRADE_SOURCE_DIR=/path/to/claude_code/zh/_agent_team_work_zone bash _agent_tea
 
 ### 升级之后
 
-升级完成后请重启 Claude Code 会话，并对正在运行的团队执行 `/reactivate-team`——已在运行的会话和成员可能仍在用旧版 skill。
+升级完成后请重启 Claude Code 会话：重启之前先告诉 lead 你要重启，等它说可以了再重启；重启后对每个正在运行的团队执行 `/reactivate-team`——已在运行的会话和成员可能仍在用旧版 skill。
 
 ### 新版本提示
 

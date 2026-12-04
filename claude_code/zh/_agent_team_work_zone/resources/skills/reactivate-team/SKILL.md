@@ -2,7 +2,7 @@
 name: reactivate-team
 description: >
   Team lead 在 session 重启后调用，读 TEAMMATE_INFO.json 重建 team：
-  为每个 active teammate 用 Agent 工具 spawn 新 session（name 必须为 <slug>-<role>；权限模式继承 lead，不在 spawn 时单设），
+  为每个 active teammate 用 Agent 工具 spawn 新 session（被恢复成员的 name 沿用登记表里的原名（<slug>-<role>）；权限模式继承 lead，不在 spawn 时单设），
   引导它读自己工位的 working-context.md（Part A 快照 + Part B 工作日志）恢复状态。
   无参调用只唤醒 active/idle，**跳过 benched**（临时下线）；`/reactivate-team <name>`
   单独唤回指定的（通常是 benched）teammate。这是"跨 session 团队恢复"的唯一方式——
@@ -75,7 +75,7 @@ working-context.md 是两段式：Part A = 9 节当前态快照；Part B = 追�
 - **回执是【时间点信号】、会过期**：几轮前活着 **不代表现在活着**，中间一次 teardown / 重启就全没了。**每次**要基于"活/死"下判断时（**包括"他们还活着、不用 reactivate"这种反向判断**），都必须**当场重新验证、绝不引用早先的回执**。
 - **最快最硬的探活 = 扔一个 ping、直接读 `SendMessage` 的返回**（不用干等"窗口内无回复"那种慢判断）：
   - 返回 `success:true`（`Message sent to X's inbox`）→ 注册还在；但仍需等**回复**才算确认存活。
-  - 返回 **`No agent named X is currently addressable`** → **注册已无 = 确定死亡**（即时、同步）。
+  - 返回报错说没有这个名字的 agent 能收消息（目前见过的原文有 `No agent named 'X' is currently addressable` 和 `No agent named 'X' is reachable.`；以后措辞变了，只要意思是"找不到 / 联系不上叫这个名字的 agent"，都按这一条处理） → **注册已无 = 确定死亡**（即时、同步）。
   - **早先发送成功、现在发送失败** = 中间发生过 teardown，此前的"活着"已作废，必须 reactivate。
 
 ### Compaction ≠ 重启；怀疑已死，先 ping 再下结论
@@ -92,7 +92,14 @@ working-context.md 是两段式：Part A = 9 节当前态快照；Part B = 追�
 
 路径：`_agent_team_work_zone/<your_team>/TEAMMATE_INFO.json`
 
-**第一步动作——先校验能否解析**：在读 `active_teammates` **之前**，先跑 `jq empty "<路径>"`（Windows PowerShell：`Get-Content -Raw -Encoding utf8 <路径> | ConvertFrom-Json | Out-Null`）。解析失败 → **立即停止、不 spawn 任何 teammate**，按下方"如果 TEAMMATE_INFO.json 格式坏了"给出恢复指引。解析通过才继续。（否则坏 JSON 会拖到 spawn 后才炸——那时机器已重启、teammate 早已全死，检测点落在不可逆步骤之后。）
+**第一步动作——先校验能否解析**：在读 `active_teammates` **之前**，先在一条 Bash 命令里运行：
+
+```bash
+_root='<项目根>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # Windows 上用安装程序放的 jq.exe；<项目根> 填包含 _agent_team_work_zone/ 的目录的绝对路径，原样粘贴（反斜杠写法也可以）
+jq empty < "<路径>"
+```
+
+（另一种写法，Windows PowerShell：`Get-Content -Raw -Encoding utf8 <路径> | ConvertFrom-Json | Out-Null`。）**命令没找到（例如 `jq: command not found`）不算解析失败**：先补上 jq（或上面的 PATH 行）再重跑。解析失败 → **立即停止、不 spawn 任何 teammate**，按下方"如果 TEAMMATE_INFO.json 格式坏了"给出恢复指引。解析通过才继续。（否则坏 JSON 会拖到 spawn 后才炸——那时机器已重启、teammate 早已全死，检测点落在不可逆步骤之后。）
 
 **无参调用**：从 `active_teammates` 里筛出**待唤醒集** = `status ∈ {active, idle}`（**排除 `benched`**；`failed_to_reactivate` 由用户决定是否重试，默认不自动纳入）：
 - 文件不存在 → 告知用户"本 team 从未 spawn 过 teammate（TEAMMATE_INFO.json 不存在）"，退出
@@ -131,7 +138,7 @@ Team: <team_name>
 
 > **"最后 checkpoint 时间"的来源**：列清单前，对待唤醒集里的每个成员运行
 >
->     bash {project_root}/_agent_team_work_zone/resources/scripts/atwz_checkpoint_write.sh verify <它工位的绝对路径>
+>     bash "{project_root}/_agent_team_work_zone/resources/scripts/atwz_checkpoint_write.sh" verify "<它工位的绝对路径>"
 >
 > 它输出一行：`ok last=<时间>`（文件里 `_Last updated:` 的值，由 `/checkpoint` 的脚本写；升级前写的文件会多一个 ` written_by_hand`，无妨）、`incomplete: <缺什么>`，或 `missing`。清单里"最后 checkpoint 时间"用 `last=` 的值；`incomplete` 和 `missing` 在清单里标出来。此时成员不在线，读它的文件不算"在它干活时去读"。teammate **不再**往 `TEAMMATE_INFO.json` 写 `last_checkpoint_at`（schema v2 已移除，见 `docs/teammate_info_schema.md`）；旧装机残留的这个字段**容忍但忽略**。
 
@@ -142,6 +149,8 @@ Team: <team_name>
 ### Step 3: 逐个 reactivate
 
 对**待唤醒集**里的每个 teammate（Step 1 已按调用形态筛好——无参时即 `status ∈ {active, idle}` 按数组顺序，指定调用时即那一个）：
+
+临时成员不在登记表里，本 skill 不恢复它们；重启前没收尾的临时成员，其工作只剩它写到磁盘的部分。（登记成员：有工位、在登记表里；临时成员：传了 `name` 的 Agent 调用，没有工位、不在登记表里；子代理：不传 `name` 的调用。前两种在 Claude Code 里都叫 teammate。）
 
 **3.1 准备 spawn prompt**（关键：引导 teammate 读自己工位自恢复）。`{last_checkpoint_time}` 填文件里 `_Last updated:` 的值（即 Step 2 的 `last=`），没有就填 `unknown`：
 
@@ -157,7 +166,7 @@ and you have no memory of your prior work.
 Before doing anything else:
 
 0. FIRST — before reading anything — record that you have started:
-   date -u +%Y-%m-%dT%H:%M:%SZ > {project_root}/_agent_team_work_zone/{team_name}/teammates/{name}/.started
+   date -u +%Y-%m-%dT%H:%M:%SZ > "{project_root}/_agent_team_work_zone/{team_name}/teammates/{name}/.started"
    (This lets the lead tell "never started" from "busy in a long turn". Write this file
    only here, once per spawn.) If this write fails, carry on, but end your receipt line
    with " .started write FAILED: <error>".
@@ -169,7 +178,9 @@ Before doing anything else:
    with the Read tool as follows: read Part A in full; then keep reading until you reach
    the end of the file, because the newest Part B entries (and their verbatim tail) are
    at the end — older Part B entries in between may be skimmed. If a notice says only
-   part of the file was shown, continue from the offset it gives. (Older format with
+   part of the file was shown, continue from the offset it gives. If Part B says older
+   entries were moved to working-context.archive.md, do not read that file now; open it
+   only when you need to look up an earlier decision, by date. (Older format with
    only 9 sections and no Part B is fine — just use the snapshot.) Trust this document —
    the previous spawn of you wrote it for you.
 3. Read {project_root}/_agent_team_work_zone/{team_name}/teammates/{name}/commitments.md — outstanding
@@ -223,7 +234,7 @@ Agent(
     description="Reactivate <name>",
     subagent_type="<根据 role_source 决定>",   # e.g., "general-purpose" / "tracker" / etc.
     model="<model from TEAMMATE_INFO.json>",
-    name="<slug>-<role>",                       # 关键：它在 team 里的 name（沿用原 name，须为 <slug>-<role>）
+    name="<slug>-<role>",                       # 关键：它在 team 里的 name（沿用登记表里的原名 <slug>-<role>）
     prompt="<上面的自恢复 spawn prompt>"
 )
 # 注意（CC ≥2.1.178）：不再传 team_name——已被忽略；teammate 由 Agent 自动并入当前会话级 team。
@@ -253,7 +264,7 @@ Agent(
 **过期和未整理格式的承诺（成功时）**：回执里带有 `Overdue commitments: <数量> (oldest <日期>)` 或 `Unformatted commitments: <数量>` 时，该 teammate 会在回执之后紧接着另发一条消息列出这些条目；读那条消息，逐条裁定：已兑现、继续保留，或作废。把裁定发给该 teammate，由它自己改 `commitments.md` 并引用你的裁定原话（rule 1：你不改它的文件）。"继续保留"会在条目上记下当天的确认日期，14 天内不会再被报出来。未整理格式的条目，由它在下次 checkpoint 时改成标准格式。在 Step 5 汇报里列出数量。
 
 **约 10 分钟仍无回执——查明原因，绝不自动重派。** spawn 前记下每次 Agent 调用的时间（"本次 spawn 时间"），精确到秒（例如 `date -u +%s`；与 `.started` 的 mtime `stat -c %Y` 比较）。对迟迟没有回执的 teammate：
-1. **若团队在 tmux 分屏中运行（尽力而为）**：查它的分屏——`jq '.members[] | {name, tmuxPaneId, backendType}' ~/.claude/teams/<当前 session 级 team>/config.json`——再用 `tmux capture-pane -p -t <tmuxPaneId>` 读屏。该配置文件和字段是 Claude Code 内部实现，不是公开接口：文件或字段不存在、或读屏失败，就直接进入第 2 步，**绝不把查找失败当成关于该 teammate 的证据**。若屏上是确认界面，告诉用户："<name> 停在它分屏的确认界面上，请到那里确认一下。"不重派。
+1. **若团队在 tmux 分屏中运行（尽力而为；Windows 上没有 tmux，跳过这一项）**：查它的分屏——`jq '.members[] | {name, tmuxPaneId, backendType}' < ~/.claude/teams/<当前 session 级 team>/config.json`——再用 `tmux capture-pane -p -t <tmuxPaneId>` 读屏。该配置文件和字段是 Claude Code 内部实现，不是公开接口：文件或字段不存在、或读屏失败，就直接进入第 2 步，**绝不把查找失败当成关于该 teammate 的证据**。若屏上是确认界面，告诉用户："<name> 停在它分屏的确认界面上，请到那里确认一下。"不重派。
 2. **查看 `teammates/<name>/.started`**（由 spawn prompt 的第 0 步写入）：
    - **不存在，或其 mtime 早于本次 spawn 时间**（上一次 spawn 留下的旧文件）→ 该 teammate 连第 0 步都没执行：卡在启动确认界面或工具权限确认上，或启动失败——也可能是第 0 步写文件失败（单凭缺一个文件，证据很弱）。告诉用户。
    - **存在且晚于本次 spawn 时间，但没有回执** → 它已开始工作，可能正处在一个很长的回合里（发给 teammate 的消息只在它的回合结束时送达——在分屏模式、Claude Code 2.1.283 上观察到；同进程模式未测试）。继续等，或查看它已产出的东西（产物、`git log`）。
@@ -267,7 +278,7 @@ Agent(
 
 - 成功：
   - `spawned_at` 更新为当前时间
-  - `revived_count` 加 1
+  - `revived_count` 加 1（`revived_count` 只在成员工位下的 working-context.md 是一份真的 checkpoint 时才加 1；真的 checkpoint 指文件里有一行以 `_Last updated:` 开头（派生前建的骨架占位文件没有这一行）。）
   - `status` 置为 `active`（若原为 `benched` / `idle`，一并转正）
   - 若原为 `benched`：**删除** `benched_at` 和 `bench_reason` 字段
   - `model_resolved` 写为回执中的模型 ID（可选字段；回执没给 ID 就保持不变）
@@ -280,13 +291,16 @@ Agent(
 
 用 jq 示例（对每个成功的 teammate，替换 N=name）——**带校验的原子写入**：self-gen UTC 时间戳 + `jq --arg`（自动转义，杜绝自由文本里的 ASCII 引号破坏 JSON）+ 写临时文件 → `jq empty` 解析校验 → 备份 `.bak` → 原子 `mv`；任一步失败即不落盘、保留原文件。
 ```bash
+_root='<项目根>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # Windows 上用安装程序放的 jq.exe；<项目根> 填包含 _agent_team_work_zone/ 的目录的绝对路径，原样粘贴（反斜杠写法也可以）
 info=_agent_team_work_zone/<your_team>/TEAMMATE_INFO.json
 # 临时文件建在注册表旁边（mv 是原子的，也不与别人共用 /tmp 下的同名文件），并用 cp -p 先复制一份，让注册表保持原有的文件权限
+# 只在工位里是真的 checkpoint 时 revived_count 加 1
+grep -q '^_Last updated:' "$(dirname "$info")/teammates/N/working-context.md" 2>/dev/null && inc=1 || inc=0
 tmp="$(mktemp "$(dirname "$info")/.info.XXXXXX")" && cp -p "$info" "$tmp" \
-  && jq --arg name "N" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-   '.active_teammates |= map(if .name == $name then .spawned_at = $ts | .revived_count += 1 | .status = "active" | del(.benched_at, .bench_reason) else . end) | .updated_at = $ts' \
-   "$info" > "$tmp" \
-  && jq empty "$tmp" \
+  && jq --arg name "N" --argjson inc "$inc" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+   '.active_teammates |= map(if .name == $name then .spawned_at = $ts | .revived_count += $inc | .status = "active" | del(.benched_at, .bench_reason) else . end) | .updated_at = $ts' \
+   < "$info" > "$tmp" \
+  && jq empty < "$tmp" \
   && cp "$info" "$info.bak" \
   && mv "$tmp" "$info" || rm -f "$tmp"
 ```
@@ -298,7 +312,7 @@ tmp="$(mktemp "$(dirname "$info")/.info.XXXXXX")" && cp -p "$info" "$tmp" \
 
 按顺序判断：
 
-1. `<团队目录>/remote_collab.json` 不存在 → 跳过本步。存在但 `jq empty` 不过 → 跳过本步，Step 5 加一行"remote_collab.json 解析失败，定时查看没有接上"。
+1. `<团队目录>/remote_collab.json` 不存在 → 跳过本步。存在但 `jq empty` 不过（同一条 Bash 命令里先放 PATH 行，见本技能代码块的第一行） → 跳过本步，Step 5 加一行"remote_collab.json 解析失败，定时查看没有接上"。
 2. `stopped_at` 不为 null → 跳过（用户停过协作；查看成员这时已是 benched，无参调用本来就不唤醒它）。
 2b. `watch_mode` 为 `"script"`（后台脚本方式）→ 不涉及成员，不走下面第 3–6 条：照 `/remote-collab start` 前提检查的第 3、4 条做；都过 → 按 `/remote-collab` 的"后台脚本方式"一节启动一轮后台 watch（先 watch-stop 再 watch），Step 5 加一行"远程协作：后台查看已重新启动（每 <script_interval>）"；任一条不过 → 不启动，把原因写进 Step 5。第 7 条照样适用。没有 `watch_mode`，或为 `"teammate"` → 照下面原有的判断。
 3. `watcher` 为 null（手动模式）→ 跳过。
@@ -359,13 +373,13 @@ Step 2 的 `verify` 在派生前就会标出来；spawn prompt 也告诉成员�
 ### 如果 TEAMMATE_INFO.json 格式坏了
 
 停止 reactivate、**不 spawn 任何 teammate**（避免留下半个残缺 team），告知用户"TEAMMATE_INFO.json 解析失败"。不要尝试自动修复——但要给出**具体的恢复指引**（检测点本就落在不可逆的重启之后，一条现成的还原命令能显著缩短停摆）：
-- 若 `TEAMMATE_INFO.json.bak` 存在且能解析（`jq empty <路径>.bak`）→ 展示差异、给出还原命令：`cp _agent_team_work_zone/<your_team>/TEAMMATE_INFO.json.bak _agent_team_work_zone/<your_team>/TEAMMATE_INFO.json`（`.bak` 由带校验的写入路径产生，见 Step 4）。
+- 若 `TEAMMATE_INFO.json.bak` 存在且能解析（`jq empty < <路径>.bak`，同一条 Bash 命令里先放 PATH 行，见本技能代码块的第一行）→ 展示差异、给出还原命令：`cp _agent_team_work_zone/<your_team>/TEAMMATE_INFO.json.bak _agent_team_work_zone/<your_team>/TEAMMATE_INFO.json`（`.bak` 由带校验的写入路径产生，见 Step 4）。
 - 否则回退到 git：`git show HEAD:<相对路径>/TEAMMATE_INFO.json`（确认可解析后据此还原），把命令交给用户。
 - 让用户执行还原、确认可解析后，再重跑 `/reactivate-team`。
 
 ### 终端 / tmux 相关（仅在 spawn 报 tmux 错、或想调显示/持久化方式时看）
 
-> tmux **不是** agent team 的必需品——in-process 模式在任何终端都能跑完整 team 功能。本段仅在遇到下列报错、或你想改显示/持久化方式时才相关，正常流程**无需理会**。
+> tmux **不是** agent team 的必需品——in-process 模式在任何终端都能跑完整 team 功能。Windows 上没有 tmux，只有 in-process 一种显示方式。本段仅在遇到下列报错、或你想改显示/持久化方式时才相关，正常流程**无需理会**。
 
 **两个 tmux spawn 报错的含义**（硬性版本/环境检查由 `bootstrap.sh` 负责，本 skill **不**自己跑检查）：
 - `Failed to create teammate pane: size invalid` → 你在 tmux 内、但 tmux 版本太老（< 3.0）。升级 tmux ≥ 3.0（3.6a 实测 OK），或退出 tmux 改用 in-process。

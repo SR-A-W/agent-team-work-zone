@@ -14,7 +14,7 @@ allowed-tools: Read Write Edit Glob Grep Bash ToolSearch TaskStop
 
 ## When to use
 
-Claude Code has no hard limit on the number of teammates, and an idle teammate uses nothing by itself. When a teammate is **not needed in the current phase**, bench it. This saves two things: after a restart, no-arg `/reactivate-team` does not wake it (waking one teammate costs about 70–80 thousand tokens to restore it); and it no longer gets idle-check reminders. Its workstation, docs, and record are all preserved, ready to be woken individually later.
+Claude Code has no hard limit on the number of teammates, and an idle teammate uses nothing by itself. When a teammate is **not needed in the current phase**, bench it. This saves two things: after a restart, no-arg `/reactivate-team` does not wake it (waking one teammate costs at least about 70–80 thousand tokens to restore it); and it no longer gets idle-check reminders. Its workstation, docs, and record are all preserved, ready to be woken individually later.
 
 - **bench vs remove**: `/remove-teammate` = permanent offboard (moved to `offboarded_teammates`, slim record, semantics "task done, not coming back"); `/bench-teammate` = temporary offline (**stays in** `active_teammates`, `status=benched`, full record, semantics "will come back").
 - **Waking is the lead's standing judgment** (see README work rules): at any time (especially when assigning work / before starting a task) where a benched specialty is needed, propose it to the user and, after consent, wake it via `/reactivate-team <name>`.
@@ -103,6 +103,7 @@ Path: `_agent_team_work_zone/<SELF>_team/TEAMMATE_INFO.json`. Set `<name>`'s `st
 
 jq example (if available) — **validated atomic write**: `jq --arg` auto-escapes (so a stray ASCII quote in a free-text field can't break the JSON) + a self-generated UTC timestamp; write to a temp file → `jq empty` parse-check → back up `.bak` → atomic `mv`; if any step fails, nothing is written. **Do not hand-write / hand-edit the JSON.**
 ```bash
+_root='<project root>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # on Windows, use the jq.exe the installer put there; <project root> = absolute path of the directory containing _agent_team_work_zone/, pasted as is (backslashes are fine)
 name="<name>"
 reason="<bench reason>"
 ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -113,8 +114,8 @@ tmp="$(mktemp "$(dirname "$info")/.info.XXXXXX")" && cp -p "$info" "$tmp" \
   .active_teammates |= map(
     if .name == $n then .status = "benched" | .benched_at = $ts | .bench_reason = $r else . end
   ) | .updated_at = $ts
-' "$info" > "$tmp" \
-  && jq empty "$tmp" \
+' < "$info" > "$tmp" \
+  && jq empty < "$tmp" \
   && cp "$info" "$info.bak" \
   && mv "$tmp" "$info" || rm -f "$tmp"
 ```

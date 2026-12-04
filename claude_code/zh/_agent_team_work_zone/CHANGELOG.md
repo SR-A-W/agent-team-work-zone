@@ -4,6 +4,38 @@
 
 ---
 
+## v1.4.0 (2026-12-04)
+
+MINOR（向后兼容）：**安装程序不再装进 home 目录（要装请加 `--allow-home`）；重启前检查改由 lead 自己发起；分清三种 agent；过大的 working-context.md 自动归档旧日志；升级改为先复制再替换**。
+
+### 新增
+- **安装和升级拒绝 home 目录。** 项目目录就是你的 home 目录时，`install.sh`、`upgrade.sh`、`bootstrap.sh` 和 `npx agent-team-work-zone init` / `upgrade` / `config` 会用醒目的红字说明原因（项目级的 `.claude/` 就是用户级的 `~/.claude/`，框架的设置、hooks 和技能会对这台机器上的每一个 Claude Code session 生效，与框架同名的个人技能和 agent 会被覆盖、没有备份），然后停止，什么都不改；有没有终端都一样，不会等你输入。仍要装在那里，加上 `--allow-home` 重新运行，或先设置环境变量 `ATWZ_ALLOW_HOME=1`，这时不再显示警告。`ATWZ_ASSUME_YES` / `--yes` 不能越过这一步。升级时，检查在任何迁移之前进行，所以从旧版本升级也同样会先停下。
+- **working-context.md 太大时自动移走旧日志。** 超过 80 KB 时，checkpoint 把最旧的日志条目原样移到同目录的 working-context.archive.md，文件一般回到 40 KB 左右；最近的 3 条日志和最新的快照总会留下，所以文件也可能仍然更大。什么都不删：移走的条目都在归档文件里；开启了 git 保存的项目里，归档文件也会一起保存。已经很大的文件，会在升级后第一次由脚本写 checkpoint 时一次移走很多条；还在手写 checkpoint 的工位不受影响。重新派生的成员不用读归档文件。
+- **分清三种 agent：登记成员、临时成员、子代理。** Claude Code 里，调用 Agent 时传了 name 就会建出一个 teammate（有窗格、做完不结束）。文档现在把有工位、在登记表里的"登记成员"和不在登记表里的"临时成员"分开写：临时成员命名为 <slug>-tmp-<任务>、结果到手就停掉，重启后不会恢复；/prepare-restart 在重启前会把还在运行的临时成员列给你。成员派代理帮忙时不传 name。
+
+### 变更
+- **/prepare-restart 改由 lead 自己调用。** 你说要重启、升级或关机时，或会话里出现新版本提示、升级完成信息时，lead 自己先让成员存好进度，全部确认后才告诉你可以重启；你不用再输入这个技能名。新版本提示、升级完成后的"下一步"和迁移的输出也改为这样说：重启之前先告诉 lead 你要重启，等它说可以了再重启。
+- **"人数上限"改称"建议人数"。** 按订阅给出的成员人数一直只是建议（超过时请你确认，不会拒绝），各技能和文档里的名称现在也这样写，用户手册里订阅档位那一段也改称"建议人数（只是建议）"，与同页表格一致。重启时唤醒一名成员的开销改写为"至少约 7–8 万 token"。
+- 用户手册和 README：不再说"把 home 目录当作项目也可以"，改为强烈建议不要把 agent-team-work-zone 装在 home 目录里（Linux、macOS、Windows 都一样），并写明原因：项目级的 `.claude/` 就是用户级的 `~/.claude/`，框架的设置、hooks、技能会对这台机器上的每个 Claude Code session 生效，与框架同名的个人技能和 agent 会被替换且没有备份；`CLAUDE.md` 会被 home 下的每个项目读到；纳入 git 就要以 home 为根建仓库。没有具体项目时，新建一个目录（例如 `~/my-team`）装在那里。用户手册还说明了安装程序会拒绝装在 home 目录，以及 --allow-home / ATWZ_ALLOW_HOME=1 的用法。
+- **升级改为先复制再替换。** 升级时先把新的 `resources/`、`docs/` 复制到旧的旁边，再改名换上去；中途失败时旧的仍在原处，出错信息会说明旧副本在哪里。上一次留下的临时副本会在下次升级时清掉。`_agent_team_work_zone/.gitignore` 加了这些临时副本的四条规则。
+- **共用脚本更稳。** 三个 hook 向上找项目根的循环在任何路径写法下都会停下（以前没有 `CLAUDE_PROJECT_DIR`、而 cwd 是相对路径时，hook 会一直跑到超时）；`/remote-collab` 能读出 CRLF 行尾的会议室文档的头部。新增 `resources/scripts/atwz_platform.sh`，工作区里新增 `.gitattributes`（.sh/.md/.json/.conf 在 git 里固定为 LF 行尾）。除此之外，Linux 和 macOS 上的行为不变。
+
+### 修复
+- **成员已不在时 SendMessage 的报错有两种写法，现在都认。** 除了 "is currently addressable"，Claude Code 还会报 "is reachable."；凡是意思为"找不到这个名字的 agent"的报错，各技能都按"成员已不在"处理。
+- **子代理不再把 checkpoint 写进父成员的工位。** /checkpoint 只在你手里有 /spawn-team、/add-teammate、/reactivate-team 或 /quickstart 发来的派生提示时才运行；成员派子代理时会在任务说明里写明"不要运行 /checkpoint"。
+- **/promote-to-team 改名失败时会停下。** 把工位目录改名为团队目录失败时（例如目录里有文件正被打开，或有进程的当前目录在里面），它照实告诉你报错原文，不再接着做后面的步骤；关掉占用这个目录的程序后再运行一次即可。
+- **revived_count 的含义统一。** 只有工位里已有真的 checkpoint 时，重新派生才把它加 1；/add-teammate 和 /quickstart 也按这一条记。/add-teammate 遇到已有的工位时，不再覆盖里面的文件。
+
+### Migration（v1.3.1 → v1.4.0）
+- 升级会复制新的 `install.sh` 和 `upgrade.sh`（工作区根目录下的这两个），home 目录检查和 `--allow-home` 才能用到已有的安装上。如果你的安装就在 home 目录里，这次升级会在改动任何东西之前停下：用新的 `upgrade.sh` 或 npm 升级时加上 `--allow-home`；用旧的 `upgrade.sh` 时它不会把参数传下去，请改为 `ATWZ_ALLOW_HOME=1 bash _agent_team_work_zone/upgrade.sh`。
+- 安装里没有 `_agent_team_work_zone/.gitattributes` 时会新建；你自己的 `.gitattributes` 不会被覆盖，升级只列出框架的规则，由你决定加不加。
+- `_agent_team_work_zone/.gitignore` 追加四条规则：`/.resources.old.*/`、`/.resources.new.*/`、`/.docs.old.*/`、`/.docs.new.*/`（已有的不重复加；没有 .gitignore 时不新建）。
+- 守则改了（精简守则加了第 12 条、第 2 条改了措辞；lead 守则改为由 lead 自己做重启前检查），所以每个工位 README 里的守则块会整体替换，旧块备份在各 README 旁边。
+- 已经超过 80 KB 的 working-context.md，会在升级后第一次由脚本写 checkpoint 时一次移走很多条旧日志到 working-context.archive.md；还在手写 checkpoint 的工位不受影响。
+- 升级后要重启：重启之前先告诉 lead 你要重启，等它说可以了再重启；重启后对每个正在运行的团队执行 `/reactivate-team`。
+
+---
+
 ## v1.3.1 (2026-11-18)
 
 PATCH（向后兼容）：**`/checkpoint` 由脚本定结构和时间；新技能 `/prepare-restart` 在重启前逐个核对成员的 checkpoint；新增工作守则"只在项目根目录里写文件"；`/remote-collab` 的查看成员不再经 `/loop`；团队人数 3~5 人改为建议值，不再是上限**。

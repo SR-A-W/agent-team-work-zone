@@ -2,7 +2,7 @@
 
 > Human-readable documentation. **Not** a runtime dependency — `/quickstart`, `/onboard`, `/spawn-team`, and `/add-teammate` inline the JSON structures they use; they do not Read this file. The rules in the final section "How to write the suggestion to the lead" are implemented by `resources/scripts/atwz_detect_tier.sh`; change the script together with them.
 
-This file records which model a team's teammates use **by default**, how many teammates the team should have at most, and the model and effort level suggested for the lead. It is set from the user's subscription tier, so that a new team does not use up the usage limits right away. One per team workstation.
+This file records which model a team's teammates use **by default**, the suggested team size (how many teammates at most, as a suggestion, not a hard limit), and the model and effort level suggested for the lead. It is set from the user's subscription tier, so that a new team does not use up the usage limits right away. One per team workstation.
 
 Teammates use the effort level of the lead's current session: the Agent tool's `effort` parameter has no effect on team members (in-process and split-pane alike), so this file records no teammate effort, only a suggestion for the lead.
 
@@ -20,7 +20,7 @@ It sits next to `TEAMMATE_INFO.json` and is tracked in git.
 |---|---|---|
 | `/quickstart` | ✅ detects the subscription tier when building the team and writes the default plan (does not ask the user) | ✅ when resuming |
 | `/onboard` (Team Lead workstation) | ✅ detects the tier, shows the user the default / conservative / custom choices, writes the one the user picks | - |
-| `/spawn-team`, `/add-teammate` | - | ✅ default teammate model for the lineup proposal, and the team size limit |
+| `/spawn-team`, `/add-teammate` | - | ✅ default teammate model for the lineup proposal, and the suggested team size |
 | `/reactivate-team` | - | **Does not read it**: re-spawning follows the registry only |
 | the lead (when the user asks to switch "future teammates / all teammates" to … or to "set effort to …") | ✅ changes `member_model` or `lead_effort_suggested`, sets `choice` to `custom` | - |
 | teammates | **Never write** | - |
@@ -74,7 +74,7 @@ Default plan:
 | `api` | `sonnet` | 5 | null | null |
 | `unknown` | `sonnet` | 5 | null | null |
 
-Conservative plan (offered only in `/onboard`; team size limit as in the default plan):
+Conservative plan (offered only in `/onboard`; suggested team size as in the default plan):
 
 | `tier` | `member_model` | `lead_model_suggested` | `lead_effort_suggested` |
 |---|---|---|---|

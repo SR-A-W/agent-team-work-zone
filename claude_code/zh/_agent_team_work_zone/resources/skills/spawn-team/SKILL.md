@@ -3,7 +3,7 @@ name: spawn-team
 description: >
   Team lead 组建 Claude Code agent team 的结构化流程。6 阶段：任务分解 → 阵容提案
   (从 role_archetypes 选) → plan-mode gating → 对抗性检查 → 用户确认 → 用 Agent
-  工具（name 必须为 <slug>-<role>；权限模式继承 lead，不在 spawn 时单设）逐一 spawn 每个 teammate + 保存 team_recipe。Phase 5
+  工具（登记成员的 name 必须为 <slug>-<role>；权限模式继承 lead，不在 spawn 时单设）逐一 spawn 每个 teammate + 保存 team_recipe。Phase 5
   用户确认后直接 spawn，不再额外确认。Agent 可自主调用；若当前是扁平工位，会先引导
   /promote-to-team。
 disable-model-invocation: false
@@ -15,7 +15,7 @@ mode: interactive
 
 本 skill 协助 **team lead** 把复杂任务拆解为 team 阵容，然后用 **Agent 工具**（带 `name` 参数）逐一 spawn 每个 teammate。
 
-> ⚠️ **创建 teammate 与创建 subagent 的区别**：调用 Agent 工具时**必须传 `name` 参数**才能创建真正的 teammate（加入当前会话级 team、可互发消息）；缺 `name` 就只是普通 subagent。`name` **必须形如 `<slug>-<role>` 且全局唯一**（见 Phase 3 命名规范）。
+> ⚠️ **创建 teammate 与创建 subagent 的区别**：调用 Agent 工具时**必须传 `name` 参数**才能创建真正的 teammate（加入当前会话级 team、可互发消息）。带 `name` 的调用总会建出 Claude Code teammate；本 skill 建的是**登记成员**，所以 `name` 必须为 `<slug>-<role>`，并且要有工位和登记项。只要一次性结果时不传 `name`，见 README 守则 12。（登记成员：有工位、在登记表里；临时成员：传了 `name` 的 Agent 调用，没有工位、不在登记表里；子代理：不传 `name` 的调用。前两种在 Claude Code 里都叫 teammate。）`name` **必须形如 `<slug>-<role>` 且全局唯一**（见 Phase 3 命名规范）。
 >
 > **关于 `team_name`（CC ≥2.1.178）**：**不要再传 `team_name`**——该参数已被忽略。每个 session 启动时自动创建唯一会话级 team，`Agent(name=…)` 自动把 teammate 并入它；teammate 退出时自动清理。
 
@@ -78,13 +78,14 @@ mode: interactive
 
 根据 Phase 2 的分解结果，**建议组成 3~5 人的 team**（快速模式下下限为 2 人）。可以超过 5 人：Claude Code 对成员数没有硬上限，只是人越多，协调成本和用量越高；超过时在提案里向用户说明一次即可，不要拒绝，也不要求先让别人下线。按订阅的建议人数（下文 `max_members` 那条）照旧。
 
-**按订阅的人数上限**：`model_policy.json` 有 `max_members` 时，阵容（含已有成员）超过它，就在 Phase 5 向用户说明"按你的订阅，建议最多 <n> 名成员，人多了额度用得快"，请用户确认；用户确认就照做，不硬性拒绝。
+**按订阅的建议人数**：`model_policy.json` 有 `max_members` 时，阵容（含已有成员）超过它，就在 Phase 5 向用户说明"按你的订阅，建议最多 <n> 名成员，人多了额度用得快"，请用户确认；用户确认就照做，不硬性拒绝。
 
 对每个 teammate 输出：
 - **角色名**（`name`，**必须形如 `<slug>-<role>`、全局唯一**）：
   - `slug` = 本 team 工位名去掉 `_team` 后缀、**单 token**（不含 `-`/`_`）。例：team 工位 `architect_team` → slug `architect`。
   - `role` = 该 teammate 的职责短名，**可含连字符**。例 `reviewer`、`plan-a-author`。
   - 合起来：`architect-reviewer`、`architect-plan-a-author`。
+  - 登记成员的 name 不得含 `-tmp-`：这一段保留给不入登记表的临时成员（`<slug>-tmp-<任务>`）。
   - ⚠️ 这条命名是 **load-bearing**：idle checkpoint hook 靠 `${name%%-*}_team` 从 name 反推工位（slug 必须是无连字符的单 token，hook 才能正确切出）。旧式昵称（`Fixer`、`Tracker`）只对**存量** teammate 容忍，**新 spawn 一律用 `<slug>-<role>`**。
 - **角色来源**：
   - 引用通用 subagent（Claude Code 自动加载，直接 spawn 时指定 name）
@@ -160,7 +161,7 @@ mode: interactive
 
 ## 第 0 步——读任何文件之前
 先记录"我已启动"：
-date -u +%Y-%m-%dT%H:%M:%SZ > <project_root>/_agent_team_work_zone/<SELF>_team/teammates/<昵称>/.started
+date -u +%Y-%m-%dT%H:%M:%SZ > "<project_root>/_agent_team_work_zone/<SELF>_team/teammates/<昵称>/.started"
 （lead 靠它区分"根本没启动"和"正在忙"。这个文件只在这里写，每次 spawn 写一次。
 写失败也继续往下做，但在就绪回执末尾加上 " .started write FAILED: <错误信息>"。）
 
@@ -245,13 +246,14 @@ README 里没有 <!-- TEAMMATE_RULES:START --> 区块，从该文件复制该区
 
 > **带校验的原子写入**：无论是初始化还是 append，都用 `jq`（`--arg`/`--argjson` 自动转义，杜绝自由文本里的 ASCII 引号破坏 JSON）+ self-gen UTC 时间戳，写临时文件 → `jq empty` 解析校验 → 备份 `.bak` → 原子 `mv`；任一步失败即不落盘。**不要手写/手改 JSON**（会绕过转义）。例（append 一条 `$entry`）：
 > ```bash
+> _root='<项目根>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # Windows 上用安装程序放的 jq.exe；<项目根> 填包含 _agent_team_work_zone/ 的目录的绝对路径，原样粘贴（反斜杠写法也可以）
 > info=_agent_team_work_zone/<SELF>_team/TEAMMATE_INFO.json
 > # 临时文件建在注册表旁边（mv 是原子的，也不与别人共用 /tmp 下的同名文件），并用 cp -p 先复制一份，让注册表保持原有的文件权限
 > tmp="$(mktemp "$(dirname "$info")/.info.XXXXXX")" && cp -p "$info" "$tmp" \
 >   && jq --argjson entry '<json 对象>' --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
 >    '.active_teammates += [$entry] | .updated_at = $ts' \
->    "$info" > "$tmp" \
->   && jq empty "$tmp" && cp "$info" "$info.bak" && mv "$tmp" "$info" || rm -f "$tmp"
+>    < "$info" > "$tmp" \
+>   && jq empty < "$tmp" && cp "$info" "$info.bak" && mv "$tmp" "$info" || rm -f "$tmp"
 > ```
 
 ### 6d. 保存 team recipe 审计记录
@@ -321,7 +323,7 @@ Agent(
 **回执（模型核对 + 不自动重派）**：在每次 Agent 调用**之前**立刻记下当前时间（"本次 spawn 时间"），精确到秒（例如 `date -u +%s`；与 `.started` 的 mtime `stat -c %Y` 比较），然后等每个 teammate 的 `Ready. Model: <name>, ID: <id>` 回执。
 - **模型核对**：把 ID 写进该 teammate 条目的 `model_resolved`（可选字段；用与 6c 相同的带校验 jq 写入，加 `| .model_resolved = $mid`）。再与登记表 `model` 及 README 的模型行比对——别名（`haiku`/`sonnet`/`opus`/`fable`）只要 ID 包含它即一致，具体 ID 须完全相等。不一致就向用户**标出**，两边都不改。`Model: not stated` → 不写该字段，汇报"模型未确认"。这是交叉核对，不是保证（ID 是自报的）。回执若提到守则备份，告诉用户备份位置。 回执若带有 `ACK <id>`（例如 `ACK R-20261004-1`），把 RULES_LEDGER.md 里对应的行填上。
 - **没读完的文件**：回执里带有 `Unread: <文件>` 时，先让该 teammate 把文件读完并确认，再给它派活。
-- **约 10 分钟仍无回执**：(1) 尽力而为——若在 tmux 分屏中：在 `~/.claude/teams/<当前 session 级 team>/config.json` 里找它的 `tmuxPaneId`，再 `tmux capture-pane -p -t <id>` 读屏；这些是 Claude Code 内部实现，文件/字段不存在或读屏失败就跳到 (2)，查找失败绝不当作关于该 teammate 的证据；屏上是确认界面 → 请用户到那里确认。(2) 查看 `teammates/<name>/.started`：不存在或早于本次 spawn 时间 → 根本没启动（卡在确认/权限界面，或启动失败）——也可能是第 0 步写文件失败；晚于本次 spawn 时间但没回执 → 已在工作（消息只在它的回合结束时送达），继续等或查它的产物。(3) 一律先把可能原因告诉用户；**绝不自动重派**（第一个还活着时重派同名会得到 `<name>-2`）。完整流程见 `/reactivate-team` Step 3.3。
+- **约 10 分钟仍无回执**：(1) 尽力而为（Windows 上没有 tmux，跳过这一项）——若在 tmux 分屏中：在 `~/.claude/teams/<当前 session 级 team>/config.json` 里找它的 `tmuxPaneId`，再 `tmux capture-pane -p -t <id>` 读屏；这些是 Claude Code 内部实现，文件/字段不存在或读屏失败就跳到 (2)，查找失败绝不当作关于该 teammate 的证据；屏上是确认界面 → 请用户到那里确认。(2) 查看 `teammates/<name>/.started`：不存在或早于本次 spawn 时间 → 根本没启动（卡在确认/权限界面，或启动失败）——也可能是第 0 步写文件失败；晚于本次 spawn 时间但没回执 → 已在工作（消息只在它的回合结束时送达），继续等或查它的产物。(3) 一律先把可能原因告诉用户；**绝不自动重派**（第一个还活着时重派同名会得到 `<name>-2`）。完整流程见 `/reactivate-team` Step 3.3。
 
 **spawn 完成后**输出简短确认：
 
@@ -337,7 +339,7 @@ Agent(
 
 ## 终端 / tmux 相关（仅在 spawn 报 tmux 错、或想调显示/持久化方式时看）
 
-> tmux **不是** agent team 的必需品——in-process 模式在任何终端都能跑完整 team 功能。本段仅在遇到下列报错、或你想改显示/持久化方式时才相关，正常 spawn 流程**无需理会**。
+> tmux **不是** agent team 的必需品——in-process 模式在任何终端都能跑完整 team 功能。Windows 上没有 tmux，只有 in-process 一种显示方式。本段仅在遇到下列报错、或你想改显示/持久化方式时才相关，正常 spawn 流程**无需理会**。
 
 **两个 tmux spawn 报错的含义**（硬性版本/环境检查由 `bootstrap.sh` 负责，本 skill **不**自己跑检查）：
 - `Failed to create teammate pane: size invalid` → 你在 tmux 内、但 tmux 版本太老（< 3.0）。升级 tmux ≥ 3.0（3.6a 实测 OK），或退出 tmux 改用 in-process。
@@ -388,7 +390,7 @@ lineup:
 | `## 身份前置检查` | 照做。其下 `### 当前是扁平工位` 在快速模式下不应走到；万一走到，停下，退回 /quickstart |
 | `## Phase 1: 任务上下文收集` | 跳过补问，用传入的 `goal` |
 | `## Phase 2: 任务分解` | 没有任务时只写"待派活"；有任务时照做，不向用户展示 |
-| `## Phase 3: 阵容提案` | 用传入的 `lineup`；命名规则检查照做；人数下限为 2；`plan_mode_gating` 一律为 false；模型用传入的 `model`，不再读 `model_policy.json`；人数上限的说明不做（/quickstart 已按上限定阵容） |
+| `## Phase 3: 阵容提案` | 用传入的 `lineup`；命名规则检查照做；人数下限为 2；`plan_mode_gating` 一律为 false；模型用传入的 `model`，不再读 `model_policy.json`；建议人数的说明不做（/quickstart 已按建议人数定阵容） |
 | `## Phase 4: 对抗性检查（可选但推荐）` | 跳过 |
 | `## Phase 5: 向用户展示阵容 + 收集反馈` | 跳过 |
 | `### 6a. 为每个 teammate 准备 spawn prompt` | **照做，不能跳过**。`<project_root>` 用传入的值；"当前任务"一栏的目标写"暂无。发完就绪回执后等待 lead 派活，不要自己开始任何工作。" |
@@ -405,5 +407,5 @@ lineup:
 - **建议 3~5 人，不是上限**：Claude Code 不限制成员数；人多协调成本和用量都上升，超过 5 人向用户说明一次即可；按订阅的建议人数（`max_members`）那条照旧
 - **对话是黑盒**：用户只用自然语言和 lead 交互，`/spawn-team` 被 agent 自主调起，用户不需要记命令
 - **Team recipe 是可复用资产**：下次遇到类似任务，lead 可以先查 `team_recipes/` 找类似案例
-- **Agent 工具必须带 `name`（`<slug>-<role>`）**：缺 `name` 就只是普通 subagent，无法参与 team 协作；`team_name` 在 CC ≥2.1.178 已被忽略、不要传。Phase 5 用户同意 = 最终授权，直接调用，不二次确认
+- **Agent 工具必须带 `name`（`<slug>-<role>`）**：带 `name` 的调用总会建出 Claude Code teammate；本 skill 建的是登记成员，所以 `name` 必须为 `<slug>-<role>`，并且要有工位和登记项；只要一次性结果时不传 `name`，见 README 守则 12；`team_name` 在 CC ≥2.1.178 已被忽略、不要传。Phase 5 用户同意 = 最终授权，直接调用，不二次确认
 - **`mode: interactive` 标注**：frontmatter 已留好位置，将来切到 `autonomous` 时扩展本文件的 Phase 7（启动 `/loop` + hook）

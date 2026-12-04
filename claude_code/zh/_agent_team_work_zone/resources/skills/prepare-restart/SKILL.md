@@ -2,9 +2,9 @@
 name: prepare-restart
 description: >
   用户要重启、升级或关掉会话之前，让每个在线成员 checkpoint 并核对落盘，全部确认后才告诉用户可以重启。
-  只在 lead 会话里用。用户说"要重启""要升级""要关机"时 lead 自己调用，用户也可以直接输入 /prepare-restart。
+  只在 lead 会话里用。lead 自己调用：用户说要重启、升级、关机或关掉会话时，或会话里出现新版本提示、升级完成信息时。
 disable-model-invocation: false
-allowed-tools: Read Bash SendMessage ToolSearch CronCreate CronDelete
+allowed-tools: Read Bash SendMessage ToolSearch CronCreate CronDelete ListAgents TaskStop
 ---
 
 # `/prepare-restart` — 重启前检查
@@ -19,9 +19,10 @@ allowed-tools: Read Bash SendMessage ToolSearch CronCreate CronDelete
 
 ## Step 1: 列名单
 
-1. 读 `<项目根>/_agent_team_work_zone/<SELF>_team/TEAMMATE_INFO.json`，取 `status` 为 active 或 idle 的成员（登记表说明里 idle 按 active 处理）；benched 的跳过（它们下线时已做过最终 checkpoint）。名单为空 → 告诉用户"没有在线成员，可以重启"，结束。
+1. 读 `<项目根>/_agent_team_work_zone/<SELF>_team/TEAMMATE_INFO.json`，取 `status` 为 active 或 idle 的成员（登记表说明里 idle 按 active 处理）；benched 的跳过（它们下线时已做过最终 checkpoint）。名单为空 → 先做第 4 项；也没有临时成员，就告诉用户"没有在线成员，可以重启"，结束。
 2. 记下当前时间 `T0`：`date -u +%s` 和 `date -u +%Y-%m-%dT%H:%M:%SZ` 各一份。
 3. 每个成员的工位绝对路径是 `<项目根>/_agent_team_work_zone/<SELF>_team/teammates/<名字>`（`<项目根>` = 包含 `_agent_team_work_zone/` 的那个目录的绝对路径）。
+4. 另用 ListAgents 看 Teammates 下有没有不在登记表里、仍在运行的名字；有就逐个列给用户，说明它们是临时成员，重启后不会恢复，没写到磁盘的内容会丢，由用户决定先对它们 TaskStop 还是不管。（登记成员：有工位、在登记表里；临时成员：传了 `name` 的 Agent 调用，没有工位、不在登记表里；子代理：不传 `name` 的调用。前两种在 Claude Code 里都叫 teammate。）ListAgents、TaskStop 是延后加载的工具时，先用 ToolSearch 加载（`select:ListAgents,TaskStop`）。
 
 ## Step 2: 发请求
 
@@ -41,7 +42,7 @@ send your confirmation line "Checkpoint written by …" to team-lead with SendMe
   confirmation line to team-lead with SendMessage (plain output does not reach me).
   Keep your scheduled task; do not delete it.
   ```
-- SendMessage 报 `No agent named … addressable` 的，记为"已不在线"，不再等它。
+- SendMessage 报错说没有这个名字的 agent 能收消息（目前见过的原文有 `No agent named 'X' is currently addressable` 和 `No agent named 'X' is reachable.`；以后措辞变了，只要意思是"找不到 / 联系不上叫这个名字的 agent"，都按这一条处理）的，记为"已不在线"，不再等它。
 - 同进程成员被 TaskStop 或关闭之后，给它的名字发消息不会报不可寻址，而是把它带着原有对话重新启动（Claude Code 2.1.316 实测）。被 `/bench-teammate` 停掉的成员已是 benched，不在名单里；万一某个 active 成员其实被停掉过，这条消息会把它重新启动，它照样能写 checkpoint，可以接受。SendMessage 的返回里出现 "resumed it as an in-process teammate" 时记下，汇报里注明"它是被重新启动后写的"。
 
 ## Step 3: 建一次性提醒，然后结束回合
@@ -65,7 +66,7 @@ send your confirmation line "Checkpoint written by …" to team-lead with SendMe
 
 对发回执的成员运行：
 
-    bash <项目根>/_agent_team_work_zone/resources/scripts/atwz_checkpoint_write.sh verify <它工位的绝对路径>
+    bash "<项目根>/_agent_team_work_zone/resources/scripts/atwz_checkpoint_write.sh" verify "<它工位的绝对路径>"
 
 - 输出 `ok last=<时间>`，且这个时间不早于 `T0` → 记为"已确认"。
 - `ok` 但时间早于 `T0` → 记为"回执到了但文件没更新"；`incomplete: …` → 记为"文件不全"。回它一句，请它按 `/checkpoint` 重做一次（照 `/checkpoint` 运行 begin 和 finish），再等它的回执。
@@ -83,7 +84,7 @@ N 名成员都已 checkpoint 并核对过文件，可以重启了。重启后运
 
 **提醒到时仍有人没确认** → 告诉用户哪几个、各是哪种情况：
 
-- "已不在线"（不可寻址）：重启后它会按磁盘上的那一版恢复（写出 `verify` 给的 `last=` 时间，或 `incomplete` / `missing`）；
+- "已不在线"（报错说找不到）：重启后它会按磁盘上的那一版恢复（写出 `verify` 给的 `last=` 时间，或 `incomplete` / `missing`）；
 - 可寻址但没回执：可能在一个长回合里、在等权限提示、或已经卡死，三者从这里分不出来；
 - 回执到了但文件没更新或不全：写明缺什么。
 

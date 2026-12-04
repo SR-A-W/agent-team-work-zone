@@ -157,7 +157,7 @@ Desktop 会解析这条指令并直接创建任务，跳过 GUI 表单。
 #### 和选项 1 互不替代
 
 - HPC 上没有 Desktop app，**无法**用本选项；HPC 必走选项 1。
-- macOS / Windows 上虽然技术上也能跑选项 1（tmux + /loop），但 Desktop 既已原生支持，没必要绕路；本地优先选项 2。
+- macOS 上虽然技术上也能跑选项 1（tmux + /loop），但 Desktop 既已原生支持，没必要绕路；本地优先选项 2。Windows 上没有 tmux，用不了选项 1 里的 tmux；`/loop` 本身不需要 tmux。
 
 ### 选项 3：云端 / GitHub 驱动（超出本 template 范围）
 

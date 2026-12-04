@@ -147,12 +147,11 @@ fi
 write_version "$TARGET_DIR/VERSION" "$TO_VER"
 
 # --- What's new in this version ---
-print_step "$TO_VER — new skill /prepare-restart: have the lead run it before a restart, an upgrade or a shutdown; it has every online teammate checkpoint, checks each file, and only when all are confirmed tells you it is safe to restart."
 print_step "$TO_VER — /checkpoint now has the script atwz_checkpoint_write.sh write the file structure. It cleans up only the snapshots it wrote itself (they carry a marker); earlier snapshots are never touched."
 print_step "$TO_VER — the idle-reminder hook was installed together with that script. While a teammate's file is still in the old format (no time recorded by the script), the hook judges by modification time as before, so the upgrade causes no extra reminders."
 print_step "$TO_VER — the digests ignore patterns changed: only the watcher's digests directory (a teammate whose name ends in -remotewatch) and remote_collab_digests/ are ignored (see the .gitignore lines above)."
 print_step "$TO_VER — the work rules gain \"write files only inside the project root\" (rule 11 of the condensed teammate rules, under rule 7 of the full rules); rule 13 now says to run /prepare-restart before a restart. So the rules blocks were refreshed."
 print_step "The old-block backups reported above (<README>.teammate_rules.bak.<timestamp>, <README>.rules.bak.<timestamp>) stay next to their README; the upgrade does not delete them. Once you have confirmed they hold none of your own notes, you can delete them."
-print_step "No manual migration needed. Before restarting, have the lead run /prepare-restart (if the lead's session does not have that skill yet, have each teammate run /checkpoint as before); after restarting, run /reactivate-team for each running team."
+print_step "No manual migration needed. Before restarting, tell the lead you are about to restart and wait until it says you can; after restarting, run /reactivate-team for each running team."
 
 print_success "$TO_VER applied"

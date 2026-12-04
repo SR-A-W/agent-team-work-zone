@@ -21,7 +21,7 @@ Two developers work on the same project, each with a team on a different machine
 
 - Two ways of checking, chosen by the user at start (the first is the default); both only fetch and never touch the working tree:
   - **Watcher mode** (the first, default): a resident Haiku **watcher** creates its own scheduled task (CronCreate) and, every 30 minutes by default, checks the remote with a script. When there are new documents for this team, it writes a digest file in its own workstation and then sends the lead one message of at most 5 lines; when there are only other changes, it sends a line or two; with no updates it sends nothing. It only checks and summarizes; it does not merge or assign work. It is spawned again every 12 checks.
-  - **Background-script mode** (the second): no resident teammate. The lead starts the script with the Bash tool's background option; the script checks in a loop by itself (every 50 minutes by default) and exits only when there is something to report; when the process exits, Claude Code wakes the lead, which then starts a one-off Haiku subagent to write the digest.
+  - **Background-script mode** (the second): no resident teammate. The lead starts the script with the Bash tool's background option; the script checks in a loop by itself (every 50 minutes by default) and exits only when there is something to report; when the process exits, Claude Code wakes the lead, which then starts a one-off Haiku subagent to write the digest. **Not available on Windows** (Git Bash's `ps` cannot recognise the running script, so the script refuses to start): on Windows, do not ask about the mode; use the first one.
 - When the lead is ready to handle them, it runs `/remote-collab pull` to merge the remote in; after writing a document for the other side, or finishing something the other side is waiting for, it runs `/remote-collab push`.
 - Every git command is run by the script `_agent_team_work_zone/resources/scripts/atwz_remote_collab.sh` inside this machine's git lock. Any merge conflict is backed out and reported to the user; nothing is resolved automatically or stashed.
 
@@ -82,14 +82,14 @@ Check them in order; when one fails, stop and tell the user how to fix it. Items
    - Renaming steps (done by the side that starts working together later):
      1. Ask every teammate to run /checkpoint, wait for each to reply "Checkpoint written.", then end each with TaskStop (as in /bench-teammate Step 3);
      2. rename the team directory (the new slug has only lowercase letters and digits; the directory is `<new slug>_team`);
-     3. change `team_name`, `lead_name` and every teammate's `name` (`<new slug>-<role>`) in the registry `TEAMMATE_INFO.json`, with a validated jq write;
+     3. change `team_name`, `lead_name` and every teammate's `name` (`<new slug>-<role>`) in the registry `TEAMMATE_INFO.json`, with a validated jq write (in the same Bash command, put the PATH line first: the first line of this skill's code blocks);
      4. rename each teammate's workstation directory and change the name in its README;
      5. change this team's row in the member table of `_agent_team_work_zone/README.md`;
      6. run `/reactivate-team` to spawn the teammates under their new names; then run `/remote-collab start` again.
 5. **Note the other side's team directory and lead name**: `git ls-tree -d --name-only <remote>/<branch> -- _agent_team_work_zone/` lists the remote's directories; take those ending in `_team` that do not exist locally.
-   - Exactly one → that is the other side: read its team name and lead name with `git show <remote>/<branch>:./_agent_team_work_zone/<their dir>/TEAMMATE_INFO.json | jq -r '.team_name, .lead_name'`.
+   - Exactly one → that is the other side: read its team name and lead name with `git show <remote>/<branch>:./_agent_team_work_zone/<their dir>/TEAMMATE_INFO.json | jq -r '.team_name, .lead_name'` (in the same Bash command, put the PATH line first: the first line of this skill's code blocks).
    - Several → list them and ask the user which one is the other side.
-   - None (they have not pushed yet) → write null for `partner_team` and `partner_lead` in the configuration; the watcher checks again on every check and tells you when it finds one; then write them into the configuration with jq.
+   - None (they have not pushed yet) → write null for `partner_team` and `partner_lead` in the configuration; the watcher checks again on every check and tells you when it finds one; then write them into the configuration with jq (in the same Bash command, put the PATH line first: the first line of this skill's code blocks).
 6. **Both sides run the same framework version**: compare the local `_agent_team_work_zone/VERSION` with `git show <remote>/<branch>:./_agent_team_work_zone/VERSION`. Different → remind the user "the two sides run different framework versions; merging will conflict across `resources/`, `.claude/skills/` and more, so align the versions before starting". Does not stop.
 7. **Uncommitted changes in the working tree** (`git status --porcelain` prints something) → remind once: "later, if these changes fall on files that a merge brings in, the merge will be blocked". Does not stop.
 
@@ -104,6 +104,7 @@ When at `start` the configuration has `stopped_at` null and a `watch_mode` that 
 ### Write the configuration
 
 ```bash
+_root='<project root>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # on Windows, use the jq.exe the installer put there; <project root> = absolute path of the directory containing _agent_team_work_zone/, pasted as is (backslashes are fine)
 cfg=_agent_team_work_zone/<team dir name>/remote_collab.json
 ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 tmp="$(mktemp "$(dirname "$cfg")/.rc.XXXXXX")" \
@@ -117,10 +118,10 @@ tmp="$(mktemp "$(dirname "$cfg")/.rc.XXXXXX")" \
       watch_mode: $wmode, interval: $interval, script_interval: $sinterval,
       push_permission: null, push_permission_granted_at: null,
       started_at: $ts, stopped_at: null}' > "$tmp" \
-  && jq empty "$tmp" && mv "$tmp" "$cfg" && chmod 644 "$cfg" || rm -f "$tmp"
+  && jq empty < "$tmp" && mv "$tmp" "$cfg" && chmod 644 "$cfg" || rm -f "$tmp"
 ```
 
-When the configuration already exists (a repeated start), do not rewrite it; update only the interval of the current way (`interval` or `script_interval`, only when the command gives one), `watch_mode` (only when just asked), `stopped_at: null`, `started_at`, and any values the precondition checks just found, with jq.
+When the configuration already exists (a repeated start), do not rewrite it; update only the interval of the current way (`interval` or `script_interval`, only when the command gives one), `watch_mode` (only when just asked), `stopped_at: null`, `started_at`, and any values the precondition checks just found, with jq (in the same Bash command, put the PATH line first: the first line of this skill's code blocks).
 
 Compatibility: an old configuration without `watch_mode` → treat it as `"teammate"` and do not rewrite it; `schema_version` stays 1 (fields are only added). With `mode: "manual"`, `watch_mode` has no effect. In background-script mode, `watcher: null`.
 
@@ -163,7 +164,7 @@ Anything not chosen or unclear counts as (1) and (a), and "no" for question 3.
 - (a), no choice, or an unclear answer (for example "hm", "either is fine", "up to you") → `push_permission: "ask-each-time"`; `push_permission_granted_at` stays null.
 - When you cannot tell which one the user chose, write (a) and tell the user in one sentence: "Recorded as (a); to switch to fully automatic, say 'make pushing automatic'".
 - On a repeated start, when `push_permission` already has a value, do not ask again.
-- Changing the choice: when the user later says "make pushing automatic" or "ask me before each push" → change `push_permission` with jq (for (b) also write `push_permission_granted_at: <now>`; for (a) write null); no new start is needed.
+- Changing the choice: when the user later says "make pushing automatic" or "ask me before each push" → change `push_permission` with jq (in the same Bash command, put the PATH line first: the first line of this skill's code blocks) (for (b) also write `push_permission_granted_at: <now>`; for (a) write null); no new start is needed.
 
 **Question 3 (the cache setting of in-process teammates)**: for subscription users only the main session gets the 1-hour cache by default; teammates shown in process and subagents get only 5 minutes, so in-process the watcher misses the cache on every check. Claude Code 2.1.242 or later can change this to 1 hour with the setting `subagentPromptCacheTtl: "1h"` (or the environment variable `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=1h`). Before writing the question, check; add question 3 only when all three hold, otherwise leave it out and do not mention it:
 1. The display is in-process: read `teammateMode` from `~/.claude/settings.json`. Not set, or `"in-process"` → in-process, add question 3; `"tmux"` or `"iterm2"` → split panes, do not add it; `"auto"` → split panes when your environment has a `TMUX` variable or `TERM_PROGRAM` is `iTerm.app`, so do not add it, otherwise in-process, so add it. Look at these two environment variables only for `"auto"`: when running inside tmux with `teammateMode` set to `"in-process"`, teammates are still shown in process.
@@ -173,12 +174,13 @@ Anything not chosen or unclear counts as (1) and (a), and "no" for question 3.
 When the user chooses the first way and answers yes to question 3, write it like this:
 
 ```bash
+_root='<project root>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # on Windows, use the jq.exe the installer put there; <project root> = absolute path of the directory containing _agent_team_work_zone/, pasted as is (backslashes are fine)
 f=.claude/settings.local.json
 [ -f "$f" ] || echo '{}' > "$f"
 cp -p "$f" "$f.bak.$(date -u +%Y%m%d%H%M%S)" \
   && tmp="$(mktemp "$(dirname "$f")/.settings.XXXXXX")" \
-  && jq '.subagentPromptCacheTtl = "1h"' "$f" > "$tmp" \
-  && jq empty "$tmp" && mv "$tmp" "$f" || rm -f "$tmp"
+  && jq '.subagentPromptCacheTtl = "1h"' < "$f" > "$tmp" \
+  && jq empty < "$tmp" && mv "$tmp" "$f" || rm -f "$tmp"
 ```
 
 - The existing file fails `jq empty` (not valid JSON) → do not write; tell the user the file is malformed and should be fixed first.
@@ -188,8 +190,8 @@ cp -p "$f" "$f.bak.$(date -u +%Y%m%d%H%M%S)" \
 
 ### Spawn the watcher (watcher mode; team workstations only)
 
-- The configured `watcher` is in the registry: look at its `status` first. `status` benched (for example, `/bench-teammate` just took it offline) → send it no message at all (a message to a teammate ended with TaskStop restarts it with its old conversation), and spawn it as the "registered but not present" item below says. `status` active and still present in this session (a SendMessage to it does not report "not addressable") → do not spawn again; only send it the start message: `[remote-collab] start <interval>: read <project root>/.claude/skills/remote-collab/watcher_rules.md and follow it.` (`<interval>` is `interval` in the configuration; replace `<project root>` with the absolute path of the project root.)
-- Otherwise add it with step 4 of `/add-teammate` (workstation skeleton, registry entry) and its spawning procedure; the user typing `start` is the consent, so do not ask again. Registry entry: `name` = `<slug>-remotewatch`, `role_source` = `{"type": "subagent", "subagent_name": "tracker"}`, `model` = `haiku` (like the tracker; not affected by the subscription-based model policy and not counted in its team size limit), `plan_mode_gating` = false. Agent call: `subagent_type="tracker"`, `model="haiku"`, `name="<slug>-remotewatch"`, with the spawn prompt from the template below.
+- The configured `watcher` is in the registry: look at its `status` first. `status` benched (for example, `/bench-teammate` just took it offline) → send it no message at all (a message to a teammate ended with TaskStop restarts it with its old conversation), and spawn it as the "registered but not present" item below says. `status` active and still present in this session (a SendMessage to it does not return an error saying no agent of that name can be found) → do not spawn again; only send it the start message: `[remote-collab] start <interval>: read <project root>/.claude/skills/remote-collab/watcher_rules.md and follow it.` (`<interval>` is `interval` in the configuration; replace `<project root>` with the absolute path of the project root.)
+- Otherwise add it with step 4 of `/add-teammate` (workstation skeleton, registry entry) and its spawning procedure; the user typing `start` is the consent, so do not ask again. Registry entry: `name` = `<slug>-remotewatch`, `role_source` = `{"type": "subagent", "subagent_name": "tracker"}`, `model` = `haiku` (like the tracker; not affected by the subscription-based model policy and not counted in its suggested team size), `plan_mode_gating` = false. Agent call: `subagent_type="tracker"`, `model="haiku"`, `name="<slug>-remotewatch"`, with the spawn prompt from the template below.
 - Registered but not present (for example after a restart) → bring it back with the single-name call `/reactivate-team <slug>-remotewatch` (this call does not run Step 4b of `/reactivate-team`, so no second start message is sent), then send the start message.
 
 **Write how to handle the notices and messages of both ways of checking into your own README** (having it only in this skill is not enough, since you may not read this skill in a later turn). This text goes into your workstation README (`<team dir>/README.md`; in a team workstation, in the team-lead sections); replace `<slug>` with this team's slug. Write this whole text for either way:
@@ -309,7 +311,7 @@ When the user says "stop working together":
 3. Take it offline with `/bench-teammate <slug>-remotewatch` (its workstation is kept; the next `start` brings it back).
 
    In background-script mode, steps 2 and 3 are replaced by running `RC watch-stop CFG` (if you remember the background task ID in this session, TaskStop also works). The process prints `watch_stopped`; when you are woken, do nothing. On `watch_stop_failed pid=<n>` → tell the user the process number and let the user decide whether to end it by hand.
-4. Write `stopped_at: <now>` in the configuration with jq.
+4. Write `stopped_at: <now>` in the configuration with jq (in the same Bash command, put the PATH line first: the first line of this skill's code blocks).
 5. Tell the user in one sentence: scheduled checks have stopped; pull / push can still be run by hand, or start again. If step 1 did not push, add: there are team files not pushed yet; say "push" when needed.
 
 ## status

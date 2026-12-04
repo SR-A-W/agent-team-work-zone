@@ -74,7 +74,7 @@ using the SendMessage tool (a plain reply does not reach the lead), with exactly
 Follow the rule from now on.
 ```
 
-Fill the **Sent** column with each send time. A send that errors with `No agent named X is currently addressable` → Note: "dead at send; gets it at reactivation".
+Fill the **Sent** column with each send time. A send where SendMessage returns an error saying no agent of that name is addressable or reachable (seen so far: `No agent named 'X' is currently addressable` and `No agent named 'X' is reachable.`; treat any future wording with that meaning the same way) → Note: "dead at send; gets it at reactivation".
 
 ## Step 6: End the turn — do not wait for ACKs in it
 

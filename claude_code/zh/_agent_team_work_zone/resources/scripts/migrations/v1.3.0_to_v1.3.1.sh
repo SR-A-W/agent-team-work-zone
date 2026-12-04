@@ -147,12 +147,11 @@ fi
 write_version "$TARGET_DIR/VERSION" "$TO_VER"
 
 # --- What's new in this version ---
-print_step "$TO_VER —— 新技能 /prepare-restart：重启、升级或关机前先让 lead 运行它；它让每个在线成员 checkpoint、逐个核对文件，全部确认后才告诉你可以重启。"
 print_step "$TO_VER —— /checkpoint 改由脚本 atwz_checkpoint_write.sh 写文件结构。它只清理自己写的、带标记的快照，以前的快照一律不动。"
 print_step "$TO_VER —— 空闲提醒的钩子已和这个脚本一起装好。成员文件还是旧格式（没有脚本记下的时间）时，钩子照旧按修改时间判断，升级不会因此多提醒。"
 print_step "$TO_VER —— 摘要目录的忽略规则变了：只忽略查看成员（名字以 -remotewatch 结尾）的摘要目录和 remote_collab_digests/（见上面 .gitignore 的提示）。"
 print_step "$TO_VER —— 工作守则加了\"只在项目根目录里写文件\"（精简守则第 11 条，完整守则第 7 条下）；第 13 条改为重启前先运行 /prepare-restart。所以守则块已刷新。"
 print_step "守则块刷新时，上面提示过的旧块备份（<README>.teammate_rules.bak.<时间戳>、<README>.rules.bak.<时间戳>）留在对应 README 旁边，升级不会删除它们。确认里面没有你自己的笔记后，可以删掉。"
-print_step "无需手动迁移。重启前先让 lead 运行 /prepare-restart（lead 的会话里如果还没有这个技能，就照旧让每个成员 /checkpoint），重启后对每个运行中的团队执行 /reactivate-team。"
+print_step "无需手动迁移。重启之前先告诉 lead 你要重启，等它说可以了再重启；重启后对每个运行中的团队执行 /reactivate-team。"
 
 print_success "$TO_VER applied"

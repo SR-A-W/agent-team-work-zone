@@ -91,7 +91,15 @@ Bootstrap 会：
 > - 工位（每个 agent 在 work zone 里的目录）路径从项目根目录解析，checkpoint 和唤回（`/reactivate-team`）会去错的地方找；
 > - teammate 从 lead 当前所在的目录启动——lead 在错的目录里运行（或它的 shell 切到了某个子目录），派生出的 teammate 也从那里启动，相对路径随之失效。
 >
-> 所以：先 `cd /path/to/your/project`，再运行 `claude`。把 home 目录本身当作项目也可以——只要 `_agent_team_work_zone/` 就在 home 目录下，并且在那里启动 Claude。但我们依然强烈推荐：在项目目录下使用该项目专有的 agent team work zone，并为它单独启动一个 Claude Code session。
+> 所以：先 `cd /path/to/your/project`，再运行 `claude`。我们强烈推荐：每个项目在自己的目录下使用自己的 agent team work zone，并为它单独启动一个 Claude Code session。
+>
+> **强烈建议不要把 agent-team-work-zone 装在 home 目录里**（Linux、macOS、Windows 都一样）。把 home 目录当作项目根目录时：
+> - 项目级的 `.claude/` 和用户级的 `~/.claude/` 是同一个目录。安装程序写的项目设置（打开团队功能的开关，以及三个事件上的 hooks）、技能和 agent 定义都会写进用户级文件，对这台机器上的每一个 Claude Code session 生效；在没有 work zone 的项目里，这些 hooks 找不到自己的脚本，运行会失败。你个人的技能和 agent 里与框架同名的（例如 `checkpoint`、`reviewer`）会被框架的版本替换，没有备份；你在这三个事件上的 hooks 也会被替换（替换前会先备份 `settings.json`）。
+> - 安装程序写在项目根目录的 `CLAUDE.md` 成了 `~/CLAUDE.md`。Claude Code 会从启动目录逐级向上读取 CLAUDE.md，所以 home 下面的每个项目都会读到它。
+> - `_agent_team_work_zone/` 放在 home 目录的最上层：之后在 home 目录里启动的任何 Claude Code session（例如刚登录服务器时）都会把整个 home 目录当作这个项目，并加载团队设置。
+> - 把 work zone 纳入 git 管理（见下一节），就要以 home 目录为根建一个 git 仓库；home 下面凡是不属于其他仓库的文件都会落进这个仓库的范围。
+>
+> 如果你需要一支不属于某个具体项目的团队，就新建一个目录（例如 `~/my-team`），装在那里，并在那里启动 Claude。安装程序遇到 home 目录会拒绝安装并停下；确实要装在 home 目录，请加上 `--allow-home` 重新运行（或先设置环境变量 `ATWZ_ALLOW_HOME=1`）。
 
 #### 把 `_agent_team_work_zone/` 纳入 git 管理（强烈推荐）
 
@@ -253,7 +261,7 @@ claude --resume "Architect"
 
 #### 重启会话或升级之前
 
-先对团队负责人说"准备重启"，或输入 `/prepare-restart`，等它说可以重启再关。它会让每个在线成员 checkpoint、逐个核对文件；有人迟迟没确认时，它会告诉你是谁、什么情况，由你决定再等一会儿还是现在就重启。重启后运行 `/reactivate-team`。
+重启之前先对团队负责人说"准备重启"（或"我要升级 / 关机了"），等它说可以重启再关。它会让每个在线成员 checkpoint、逐个核对文件；有人迟迟没确认时，它会告诉你是谁、什么情况，由你决定再等一会儿还是现在就重启。重启后运行 `/reactivate-team`。
 
 #### 转交任务给其他 agent
 
@@ -317,6 +325,17 @@ Team 工位额外有：
 |---|---|---|
 | 顶层 `meeting_room/` | 跨工位 / 跨 team / 全局公告 | `from: Architect` (首字母大写) |
 | 部门内 `<team>/roundtable/` | Team 内部 lead ↔ teammate、tracker 报告 | `from: architect_team/tracker` (小写斜杠) + `kind` 字段 |
+
+### 成员、临时成员、子代理
+
+| | 登记成员 | 临时成员 | 子代理 |
+|---|---|---|---|
+| 怎么来的 | `/spawn-team`、`/add-teammate`、`/reactivate-team` 派生；有工位、在登记表里 | lead 调用 Agent 时传了 `name`；没有工位、不在登记表里 | 调用 Agent 时不传 `name` |
+| 窗格 | 分屏模式下有窗格；同进程模式下在 agent 面板里 | 同登记成员 | 没有窗格，只在 agent 面板里 |
+| 怎么结束 | 每轮做完进入空闲，一直在，直到被停止或会话结束 | 同登记成员：任务做完也不结束，要 lead 用 `TaskStop` 停掉 | 交回结果就结束 |
+| 重启后 | `/reactivate-team` 按工位文件恢复 | 不恢复；没写到磁盘的内容会丢 | 不恢复 |
+
+Claude Code 把前两种都叫 teammate。看到没登记过的新窗格，多半是 lead 派的临时成员，不是团队被恢复了。
 
 ### Tracker —— 定时监视长任务
 
@@ -435,9 +454,9 @@ Team lead 在 `/spawn-team` 时参考的**模板**，不是 subagent 定义。9 
 
 ### 成员用什么模型
 
-建团队时（`/quickstart` 或 `/onboard`）会先判断你的订阅档位，再定成员默认用什么模型、最多几名成员，写进团队目录里的 `model_policy.json`。这样新团队不会一上来就把额度用光。
+建团队时（`/quickstart` 或 `/onboard`）会先判断你的订阅档位，再定成员默认用什么模型和建议人数（只是建议），写进团队目录里的 `model_policy.json`。这样新团队不会一上来就把额度用光。
 
-| 你的订阅 | 成员模型 | 成员人数上限 | 建议你（团队负责人）用的模型 | 建议的思考强度 |
+| 你的订阅 | 成员模型 | 建议人数 | 建议你（团队负责人）用的模型 | 建议的思考强度 |
 |---|---|---|---|---|
 | Pro | haiku | 2 | sonnet | medium |
 | Max 5x | sonnet | 4 | opus | medium |
@@ -448,7 +467,7 @@ Team lead 在 `/spawn-team` 时参考的**模板**，不是 subagent 定义。9 
 
 - **成员的思考强度跟着你这个会话**：派生成员时没法单独给它设思考强度（同进程和分窗格都一样），所以思考强度只作为对你的建议。
 - `/quickstart` 不问你，直接用这张表。`/onboard` 会问你，并多给一个更省额度的保守方案：Pro 时模型不变，你的思考强度降到 low；Max 5x、Team / Enterprise 时成员用 haiku，你用 sonnet、思考强度 low；Max 20x 时成员用 sonnet，你的思考强度 medium。你也可以自己指定。
-- 人数上限是建议：要加的人超过它时，团队负责人会先告诉你、请你确认，不会拒绝。
+- 建议人数只是建议：要加的人超过它时，团队负责人会先告诉你、请你确认，不会拒绝。
 - 成员默认不用 fable：成员会话用 Fable 可能要按量付费，那时会弹同意提示，5 分钟无人应答这一回合就作废，成员会卡住。你点名要某个成员用 fable 时照做，团队负责人会先提醒这个风险。
 - 档位怎么判断：读 `claude auth status` 报告的登录方式和订阅类型；Max 5x 和 Max 20x 要再读 Claude Code 的一个没有文档的内部字段来区分，读不到就按 Max 5x。
 - **怎么换成员的模型**：跟团队负责人说一句，例如"把 <成员名> 换成 opus""以后的成员都用 sonnet"。它会让成员先保存进度，再用新模型重新启动，工作记录不会丢。只说某个成员时只改那一个；说"以后的成员"或"所有成员"时，同时改 `model_policy.json`。

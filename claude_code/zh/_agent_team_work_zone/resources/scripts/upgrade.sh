@@ -136,6 +136,19 @@ if [ ! -d "$TARGET_DIR" ] || [ "$(basename "$TARGET_DIR")" != "_agent_team_work_
     exit 1
 fi
 
+# --- 0. Home folder (before the version check and any migration) ---
+# The zone-root upgrade.sh and the npm CLI check first; an older zone-root upgrade.sh does not, so
+# check here too, before anything outside .upgrade/ is changed. Skipped with ATWZ_ALLOW_HOME=1
+# (exported by --allow-home on the entry points; the only way past it for an older upgrade.sh).
+# Stop: empty the staging area, exit 1; VERSION and the framework untouched.
+_hc_text=(
+    "⚠ 这个安装位于你的 home 目录："
+    "  装在这里，项目级的 .claude/ 就是用户级的 ~/.claude/：框架的设置、hooks 和技能会对这台机器上的每一个 Claude Code session 生效，与框架同名的个人技能和 agent 会被覆盖、没有备份。"
+    "  强烈建议装到一个单独的目录，例如你的项目目录，或新建的 ~/my-team。"
+    "  升级已停止。仍要在这里升级，请先设置环境变量 ATWZ_ALLOW_HOME=1 再重新运行，例如：ATWZ_ALLOW_HOME=1 bash _agent_team_work_zone/upgrade.sh"
+)
+home_check "$(cd "$TARGET_DIR/.." && pwd)" "${_hc_text[@]}" || { clean_staging; exit 1; }
+
 # --- 1. Resolve source version ---
 SRC_VERSION_FILE="$UPGRADE_DIR/VERSION"
 if [ ! -f "$SRC_VERSION_FILE" ]; then
@@ -354,6 +367,6 @@ print_header "Upgrade complete: $TGT_VER → $SRC_VER"
 echo ""
 echo "Next steps:"
 echo "  1. Review the CHANGELOG:   $TARGET_DIR/CHANGELOG.md"
-echo "  2. 重启前先让 lead 运行 /prepare-restart（lead 的会话里如果还没有这个技能，就照旧让每个成员 /checkpoint），重启后对每个运行中的团队执行 /reactivate-team——"
+echo "  2. 重启 Claude Code：重启之前先告诉 lead 你要重启，等它说可以了再重启；重启后对每个运行中的团队执行 /reactivate-team——"
 echo "     已在运行的会话和成员可能仍在用旧版 skill。"
 echo ""

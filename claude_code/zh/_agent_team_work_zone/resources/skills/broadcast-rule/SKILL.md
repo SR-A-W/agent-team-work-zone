@@ -71,7 +71,7 @@ Spawn and reactivation prompts tell every teammate to read this file and acknowl
 从现在起按此规则执行。
 ```
 
-在 **Sent** 列填每次发送的时间。发送报错 `No agent named X is currently addressable` → Note 写 "dead at send; gets it at reactivation"。
+在 **Sent** 列填每次发送的时间。SendMessage 报错说没有这个名字的 agent 能收消息（目前见过的原文有 `No agent named 'X' is currently addressable` 和 `No agent named 'X' is reachable.`；以后措辞变了，只要意思是"找不到 / 联系不上叫这个名字的 agent"，都按这一条处理） → Note 写 "dead at send; gets it at reactivation"。
 
 ## Step 6：结束本回合——不要在回合里等 ACK
 

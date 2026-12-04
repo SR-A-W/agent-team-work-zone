@@ -39,3 +39,8 @@
 # Temp files from an interrupted rewrite of VERSION or settings.conf.
 /.VERSION.??????
 /settings.conf.??????
+# Temp copies of resources/ and docs/ left by an interrupted or partly failed upgrade (the next upgrade removes them).
+/.resources.old.*/
+/.resources.new.*/
+/.docs.old.*/
+/.docs.new.*/

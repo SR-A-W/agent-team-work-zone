@@ -17,7 +17,7 @@ E.g. `_agent_team_work_zone/architect_team/TEAMMATE_INFO.json`.
 | Operation | Writes | Reads |
 |---|---|---|
 | `/spawn-team` | ✅ Initializes or overwrites `active_teammates` array; writes `model_resolved` from each Ready receipt | - |
-| `/add-teammate` | ✅ Appends to `active_teammates`; writes `model_resolved` from the Ready receipt | - |
+| `/add-teammate` | ✅ Appends to `active_teammates` (`revived_count` 1 when the workstation already holds a real checkpoint); writes `model_resolved` from the Ready receipt | - |
 | `/remove-teammate` | ✅ Moves member from `active_teammates` to `offboarded_teammates` | - |
 | `/bench-teammate` | ✅ Sets member `status` to `benched`, writes `benched_at`/`bench_reason` (**stays in** `active_teammates`) | - |
 | `/reactivate-team` | ✅ Updates `revived_count`, `spawned_at`, `status`, `model_resolved`; `<name>` waking a benched one clears `benched_at`/`bench_reason` | ✅ |
@@ -84,7 +84,7 @@ E.g. `_agent_team_work_zone/architect_team/TEAMMATE_INFO.json`.
 | `plan_mode_gating` | boolean | Whether plan-mode gating was enabled at spawn |
 | `scope` | string | Brief scope description (human reference only; not machine-parsed). **Free-text fields must not contain an ASCII double quote `"`** — it breaks the JSON; when you need quotation use 「」/『』/curly quotes (zero expressive loss for zh/ja teams). Likewise keep it short (a stable scope-range description); do not stuff progress prose into it (that belongs in `working-context.md` — Markdown, harmless if broken) |
 | `spawned_at` | ISO8601 string | Initial spawn time |
-| `revived_count` | integer | Number of times rebuilt by /reactivate-team. 0 for initial spawn |
+| `revived_count` | integer | How many times this teammate was respawned from an existing checkpoint, whichever skill did it (/reactivate-team, /add-teammate or /quickstart). `revived_count` goes up by 1 only when the teammate's working-context.md is a real checkpoint, that is, it contains a line starting with `_Last updated:` (the placeholder created before a spawn has no such line). 0 for the first spawn |
 | `status` | string | See status enum below |
 | `benched_at` | ISO8601 string | **Optional**, present only when `status=benched`: time temporarily benched by /bench-teammate. Deleted on wake |
 | `bench_reason` | string | **Optional**, present only when `status=benched`: bench reason (human-readable one-liner). Deleted on wake |

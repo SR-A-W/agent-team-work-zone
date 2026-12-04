@@ -16,6 +16,10 @@
 #   - 任何出错都输出 unknown；永远以 0 退出，不中断调用它的技能。
 #   - 兼容 bash 3.2（macOS 自带）。需要 jq，没有 jq 时输出 unknown。
 
+# Windows（Git Bash）：有 atwz_platform.sh 就加载它，它把 <项目>/.claude/bin（jq.exe 所在）加进 PATH。
+# jq 读文件一律用 < 重定向：文件由 bash 打开，路径不交给 jq.exe。
+[ -f "$(dirname "$0")/atwz_platform.sh" ] && . "$(dirname "$0")/atwz_platform.sh"
+
 emit() {
   # 只保留安全字符，保证输出是合法 JSON
   _src="$(printf '%s' "$2" | tr -cd 'A-Za-z0-9_=;. -')"
@@ -75,7 +79,7 @@ if [ -n "$lead_model" ]; then
   v="$(printenv CLAUDE_CODE_EFFORT_LEVEL 2>/dev/null)"
   if valid_effort "$v"; then lead_effort="$v"; lead_effort_src="CLAUDE_CODE_EFFORT_LEVEL"; fi
   if [ -z "$lead_effort" ] && [ "$have_jq" = yes ] && [ -f .claude/settings.json ]; then
-    v="$(jq -r '.effortLevel // empty' .claude/settings.json 2>/dev/null)"
+    v="$(jq -r '.effortLevel // empty' < .claude/settings.json 2>/dev/null)"
     if valid_effort "$v"; then lead_effort="$v"; lead_effort_src="project effortLevel"; fi
   fi
   if [ -z "$lead_effort" ] && [ "$have_jq" = yes ] && [ -n "$fam" ] && [ -f "$user_settings" ]; then
@@ -84,11 +88,11 @@ if [ -n "$lead_model" ]; then
       | ([$e[] | select((.key | ascii_downcase) == $m)]
          + [$e[] | select((.key | ascii_downcase) == $f)]
          + [$e[] | select(.key | ascii_downcase | gsub("[^a-z0-9]"; "") | contains($s))])
-      | .[0].value.effortLevel // empty' "$user_settings" 2>/dev/null)"
+      | .[0].value.effortLevel // empty' < "$user_settings" 2>/dev/null)"
     if valid_effort "$v"; then lead_effort="$v"; lead_effort_src="user modelSettings"; fi
   fi
   if [ -z "$lead_effort" ] && [ "$have_jq" = yes ] && [ "$new_series" = no ] && [ -f "$user_settings" ]; then
-    v="$(jq -r '.effortLevel // empty' "$user_settings" 2>/dev/null)"
+    v="$(jq -r '.effortLevel // empty' < "$user_settings" 2>/dev/null)"
     if valid_effort "$v"; then lead_effort="$v"; lead_effort_src="user effortLevel"; fi
   fi
   if [ -z "$lead_effort" ]; then
@@ -244,11 +248,11 @@ cred_file="$config_dir/.credentials.json"
 
 read_rate_tier() {
   if [ -f "$account_file" ]; then
-    v="$(jq -r '.oauthAccount.organizationRateLimitTier // empty' "$account_file" 2>/dev/null)"
+    v="$(jq -r '.oauthAccount.organizationRateLimitTier // empty' < "$account_file" 2>/dev/null)"
     if [ -n "$v" ]; then printf 'organizationRateLimitTier=%s' "$v"; return 0; fi
   fi
   if [ -f "$cred_file" ]; then
-    v="$(jq -r '.claudeAiOauth.rateLimitTier // empty' "$cred_file" 2>/dev/null)"
+    v="$(jq -r '.claudeAiOauth.rateLimitTier // empty' < "$cred_file" 2>/dev/null)"
     if [ -n "$v" ]; then printf 'rateLimitTier=%s' "$v"; return 0; fi
   fi
   return 1

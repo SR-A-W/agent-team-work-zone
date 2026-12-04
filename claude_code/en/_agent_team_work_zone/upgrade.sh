@@ -6,12 +6,15 @@
 #
 #   bash _agent_team_work_zone/upgrade.sh
 #
-# No arguments. Paths are derived from $0:
+# Optional argument: --allow-home — upgrade even when this install is in your home folder
+# (same as ATWZ_ALLOW_HOME=1). Paths are derived from $0:
 #   SCRIPT_DIR  = the _agent_team_work_zone/ directory this file lives in
 #   TARGET_DIR  = SCRIPT_DIR  (this install upgrades itself)
 #   PROJECT_ROOT = parent of SCRIPT_DIR
 #
 # What it does:
+#   0. If the project root is your home folder: red warning and exit 1 (nothing changed),
+#      unless --allow-home or ATWZ_ALLOW_HOME=1 (then no warning).
 #   1. Creates a temp dir + EXIT trap so $TMP is always cleaned up.
 #   2. Downloads the latest framework from GitHub (main branch) via curl+tar —
 #      or, if UPGRADE_SOURCE_DIR is set, uses that local template directory.
@@ -25,6 +28,15 @@
 #
 
 set -euo pipefail
+# --allow-home: upgrade even when this install is in your home folder (no warning).
+# Exported as ATWZ_ALLOW_HOME=1 so the scripts run after this one skip their check too.
+# No other arguments.
+for _arg in "$@"; do
+    case "$_arg" in
+        --allow-home) export ATWZ_ALLOW_HOME=1 ;;
+        *) printf 'Unknown argument: %s\nUsage: bash _agent_team_work_zone/upgrade.sh [--allow-home]\n' "$_arg" >&2; exit 2 ;;
+    esac
+done
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 TARGET_DIR="$SCRIPT_DIR"
@@ -46,6 +58,37 @@ _ok()     { printf '%s✓%s %s\n' "$_GRN" "$_R" "$1"; }
 _warn()   { printf '%s⚠ %s%s\n' "$_WRN" "$1" "$_R"; }
 _err()    { printf '%s✗%s %s\n' "$_RED" "$_R" "$1"; }
 _step()   { printf '  → %s\n' "$1"; }
+
+# mirrors home_check in resources/scripts/migrations/common.sh — keep in sync (this script runs
+# before the new framework is staged, so it cannot source common.sh)
+# home_check <project root> <line 1 (the resolved path is appended)> <line 2> <line 3> <line 4>
+# Project root = the home folder? Then its .claude/ is the user-level ~/.claude/. Match: the same
+# path after resolving symlinks, or the same directory (-ef); a subfolder of $HOME is fine. On a
+# match: print the four lines (bold red when stdout is a terminal and NO_COLOR is unset) and return
+# 1, so the caller exits without changing anything. No input is read. ATWZ_ALLOW_HOME=1 (exported by
+# --allow-home on the entry points) skips the check and prints nothing; ATWZ_ASSUME_YES does not.
+# Returns 0 = go on, 1 = stop. Runs before anything is written.
+# Text comes from the caller.
+home_check() {
+    local root home on="" off=""
+    [ "${ATWZ_ALLOW_HOME:-}" = "1" ] && return 0
+    [ -n "${HOME:-}" ] || return 0
+    root="$(CDPATH= cd -P -- "$1" 2>/dev/null && pwd -P)" || return 0
+    home="$(CDPATH= cd -P -- "$HOME" 2>/dev/null && pwd -P)" || return 0
+    [ "$root" = "$home" ] || [ "$root" -ef "$home" ] || return 0
+    if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then on=$'\033[1;31m'; off=$'\033[0m'; fi
+    printf '%s%s%s\n' "$on" "$2$root" "$off" "$on" "$3" "$off" "$on" "$4" "$off" "$on" "$5" "$off"
+    return 1
+}
+
+# -------- Not the home folder (before anything is created) --------
+_hc_text=(
+    "⚠ This install is in your home directory: "
+    "  Installed here, the project's .claude/ is your user-level ~/.claude/: the framework's settings, hooks and skills apply to every Claude Code session on this machine, and personal skills and agents with the same names are overwritten with no backup."
+    "  We strongly recommend a separate directory instead, such as your project directory or a new ~/my-team."
+    "  Upgrade stopped. To upgrade here anyway, re-run with --allow-home (or set ATWZ_ALLOW_HOME=1)."
+)
+home_check "$PROJECT_ROOT" "${_hc_text[@]}" || exit 1
 
 # -------- Temp dir + guaranteed cleanup --------
 TMP="$(mktemp -d)"

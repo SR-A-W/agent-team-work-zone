@@ -24,7 +24,15 @@
 > - 工位（每个 agent 在 work zone 里的目录）路径从项目根目录解析，checkpoint 和唤回（`/reactivate-team`）会去错的地方找；
 > - teammate 从 lead 当前所在的目录启动——lead 在错的目录里运行（或它的 shell 切到了某个子目录），派生出的 teammate 也从那里启动，相对路径随之失效。
 >
-> 所以：先 `cd /path/to/your/project`，再运行 `claude`。把 home 目录本身当作项目也可以——只要 `_agent_team_work_zone/` 就在 home 目录下，并且在那里启动 Claude。但我们依然强烈推荐：在项目目录下使用该项目专有的 agent team work zone，并为它单独启动一个 Claude Code session。
+> 所以：先 `cd /path/to/your/project`，再运行 `claude`。我们强烈推荐：每个项目在自己的目录下使用自己的 agent team work zone，并为它单独启动一个 Claude Code session。
+>
+> **强烈建议不要把 agent-team-work-zone 装在 home 目录里**（Linux、macOS、Windows 都一样）。把 home 目录当作项目根目录时：
+> - 项目级的 `.claude/` 和用户级的 `~/.claude/` 是同一个目录。安装程序写的项目设置（打开团队功能的开关，以及三个事件上的 hooks）、技能和 agent 定义都会写进用户级文件，对这台机器上的每一个 Claude Code session 生效；在没有 work zone 的项目里，这些 hooks 找不到自己的脚本，运行会失败。你个人的技能和 agent 里与框架同名的（例如 `checkpoint`、`reviewer`）会被框架的版本替换，没有备份；你在这三个事件上的 hooks 也会被替换（替换前会先备份 `settings.json`）。
+> - 安装程序写在项目根目录的 `CLAUDE.md` 成了 `~/CLAUDE.md`。Claude Code 会从启动目录逐级向上读取 CLAUDE.md，所以 home 下面的每个项目都会读到它。
+> - `_agent_team_work_zone/` 放在 home 目录的最上层：之后在 home 目录里启动的任何 Claude Code session（例如刚登录服务器时）都会把整个 home 目录当作这个项目，并加载团队设置。
+> - 把 work zone 纳入 git 管理（见下一节），就要以 home 目录为根建一个 git 仓库；home 下面凡是不属于其他仓库的文件都会落进这个仓库的范围。
+>
+> 如果你需要一支不属于某个具体项目的团队，就新建一个目录（例如 `~/my-team`），装在那里，并在那里启动 Claude。
 
 ### 把 `_agent_team_work_zone/` 纳入 git 管理（强烈推荐）
 
@@ -389,6 +397,7 @@ date: 2026-04-11 15:30
 收到需要动手的任务时先判断：
 - 能用几条消息搞定且不烧 context → 自己处理
 - 超过 1-2 个文件或需要并行调研 → 组建 team
+- 一次性的动手活用不传 `name` 的子代理；传了 `name` 的 Agent 调用在 Claude Code 里就是 teammate（有窗格、做完不结束、不入登记表、重启不恢复），本框架叫它临时成员，只在需要中途点名联系时用，命名 `<slug>-tmp-<任务>`，结果到手即 `TaskStop`（登记成员：有工位、在登记表里；临时成员：传了 `name` 的 Agent 调用，没有工位、不在登记表里；子代理：不传 `name` 的调用。前两种在 Claude Code 里都叫 teammate。）对用户说明时分清这三种，不把带 `name` 的叫子代理。
 
 **原则**：宁可提前组建 team，不要等 context 爆了再抢救。
 
@@ -413,16 +422,16 @@ date: 2026-04-11 15:30
 
 - `TEAMMATE_INFO.json`（在你工位根下）是你的**注册表**。`/spawn-team` / `/add-teammate` / `/remove-teammate` / `/bench-teammate` / `/reactivate-team` 会自动更新它，**你不要手改**
 - Session 每次重启时（`claude --resume`）注意 `SessionStart` hook 的提醒——如果有 teammate，**立刻运行 `/reactivate-team`**（无参，只恢复 active/idle；benched 临时下线的会被跳过），不要假设它们自己回来了（**Claude Code 不会自动 respawn teammate**）
-- **怀疑 teammate 已死时，先 ping 再下结论（实践中最常翻车的点）**：真实失败几乎从不是"用户误调 `/reactivate-team`"，而是 **lead 没当场确认、却以为 teammate 还活着**。任何静态信号——`SessionStart` hook 文案、`TEAMMATE_INFO` 的 `status:active`、inbox 旧消息、`config.json`——对"活/死"**都不是证据**；**几轮前的旧回执也不算**（回执是时间点信号、会过期，中间一次 teardown 就全废）。所以**每次**基于"活/死"做判断时（**包括"他们还活着、不用 reactivate"这种反向判断**），都要**当场重新 ping、绝不引用旧回执**：`SendMessage` 报 **`No agent named X addressable` = 确定死亡**（最快最硬的判据），成功进 inbox 但无回复 = 未知。**另注：context compaction ≠ session 重启**——压缩同进程、teammate 通常仍活，别被"Session restarted"骗（hook 已按 `source` 分文案，但仍以 ping 为准）
+- **怀疑 teammate 已死时，先 ping 再下结论（实践中最常翻车的点）**：真实失败几乎从不是"用户误调 `/reactivate-team`"，而是 **lead 没当场确认、却以为 teammate 还活着**。任何静态信号——`SessionStart` hook 文案、`TEAMMATE_INFO` 的 `status:active`、inbox 旧消息、`config.json`——对"活/死"**都不是证据**；**几轮前的旧回执也不算**（回执是时间点信号、会过期，中间一次 teardown 就全废）。所以**每次**基于"活/死"做判断时（**包括"他们还活着、不用 reactivate"这种反向判断**），都要**当场重新 ping、绝不引用旧回执**：`SendMessage` 报错说没有这个名字的 agent 能收消息（目前见过的原文有 `No agent named 'X' is currently addressable` 和 `No agent named 'X' is reachable.`；以后措辞变了，只要意思是"找不到 / 联系不上叫这个名字的 agent"，都按这一条处理） **= 确定死亡**（最快最硬的判据），成功进 inbox 但无回复 = 未知。**另注：context compaction ≠ session 重启**——压缩同进程、teammate 通常仍活，别被"Session restarted"骗（hook 已按 `source` 分文案，但仍以 ping 为准）
 - **teammate 沉默时怎么判断、怎么做**：
   - **消息可能晚到数小时**（对方在一个长回合里、在等确认或权限提示等），没收到报告 ≠ 没干活。截止前只认报告，要问就 ping；截止已过且 ping 无回音，可查**已落地的状态**（`git log`、已完成的产物），**不读它正在写的工作文件**
   - **形如 `[to X] …` 的心跳摘要不是给你的报告**：那是它发给 X 的一条消息的摘要（lead 在自己收到的心跳里观察到过），不引用、不据此行动、不据此记录结论或推断原因；需要其中的信息就向它要原文
-  - **不自动重派沉默的 teammate**：ping 成功进 inbox 却迟迟无回复 = 状态未知，可能是 (a) 在等一个确认或权限提示（分屏模式下可能是它面板里的启动确认界面；工具权限提示会出现在你（lead）的会话里，容易漏看），(b) 在一个长回合里（队友消息要等回合结束才送达），(c) 已死亡。先告诉用户并列出这三种可能，由用户确认后再处理；未经核实，不对用户断言是哪一种。（ping 报 `No agent named X addressable` 则按上一条，确定死亡）
+  - **不自动重派沉默的 teammate**：ping 成功进 inbox 却迟迟无回复 = 状态未知，可能是 (a) 在等一个确认或权限提示（分屏模式下可能是它面板里的启动确认界面；工具权限提示会出现在你（lead）的会话里，容易漏看），(b) 在一个长回合里（队友消息要等回合结束才送达），(c) 已死亡。先告诉用户并列出这三种可能，由用户确认后再处理；未经核实，不对用户断言是哪一种。（ping 报错说找不到这个名字的 agent，则按上一条，确定死亡）
   - **你自己要等时用 `/loop`**，不在自己的回合里等待——你的回合不结束，teammate 发来的消息同样排队
   - **派生/唤回后核对两样东西**：teammate 第一步写的 `teammates/<名字>/.started`，以及回执末尾的 `Model: <名称>, ID: <ID>`（用法见 `/spawn-team`、`/reactivate-team`）
 - **给正在干活的成员发更正，合并成一条完整消息**：成员在回合中收不到任何消息——你连发的几条更正会在它回合结束时一起到达，那时它已经按旧指示做完了。更正要自成一体，写明"以本条为准"，等到它的回执再发下一条
-- **临时下线（benched）与按需唤回**：Claude Code 对成员数没有硬上限。某 teammate 阶段性用不上时，用 `/bench-teammate` 把它临时下线（保留全量档案 + 工位，`status=benched`，**不**被无参 `/reactivate-team` 唤醒——省下重启后每人约 7–8 万 token 的恢复开销，它也不再收到空闲检查提醒）。反过来，**在任何环节——尤其派活 / 开始某任务前——一旦你判断需要某个 benched 成员的专长，应当即向用户提议唤回**，经用户同意（或用户主动点名）后用 `/reactivate-team <name>` 单独唤回。状态表（active / idle / benched / offboarded）由你维护、**对用户是黑箱**——用户只在"提议—同意"层面参与，不接触状态字段、也不在任何清单里勾选
-- **重启、升级或关机前，先运行 `/prepare-restart`**：它让每个在线成员 checkpoint、逐个核对文件，全部确认后才告诉用户可以重启。没有收齐确认之前，不要对用户说"可以重启"或"不用等"。自动提醒（`TeammateIdle` + exit 2）只在成员自己即将空闲、且距上次 checkpoint 超过 15 分钟时才触发（刚派生或唤醒的成员，前 15 分钟也不会被提醒），是兜底，不是保证
+- **临时下线（benched）与按需唤回**：Claude Code 对成员数没有硬上限。某 teammate 阶段性用不上时，用 `/bench-teammate` 把它临时下线（保留全量档案 + 工位，`status=benched`，**不**被无参 `/reactivate-team` 唤醒——省下重启后每人至少约 7–8 万 token 的恢复开销，它也不再收到空闲检查提醒）。反过来，**在任何环节——尤其派活 / 开始某任务前——一旦你判断需要某个 benched 成员的专长，应当即向用户提议唤回**，经用户同意（或用户主动点名）后用 `/reactivate-team <name>` 单独唤回。状态表（active / idle / benched / offboarded）由你维护、**对用户是黑箱**——用户只在"提议—同意"层面参与，不接触状态字段、也不在任何清单里勾选
+- **用户要重启、升级或关机时，你先自己运行 `/prepare-restart`**：用户说要重启、升级、关机或关掉会话，或者你的会话里出现了新版本提示、升级完成的信息时，不用等用户开口要求，你自己运行它。它会让每个在线成员 checkpoint、逐个核对文件，全部确认后你才告诉用户可以重启。没有收齐确认之前，不要说"可以重启"或"不用等"。对用户不提这个技能名，只说"我先让成员把进度存好，好了告诉你"。自动提醒（`TeammateIdle` + exit 2）只在成员自己即将空闲、且距上次 checkpoint 超过 15 分钟时才触发（刚派生或唤醒的成员，前 15 分钟也不会被提醒），是兜底，不是保证
 - 不要修改任何 teammate 的工位文件（rule #1）。想让 teammate 做事 → `SendMessage`，不直接改文件
 
 **为什么这条必须存在**：Claude Code 的 agent-teams 特性 **不跨 session 持久化 teammate 状态**。lead 重启后 teammate session 全部消失，只有靠 teammate 自己的 `working-context.md` + lead 的 `TEAMMATE_INFO.json` + `/reactivate-team` 三件套才能让 team 恢复。
@@ -460,7 +469,7 @@ date: 2026-04-11 15:30
 | bench-teammate | `/bench-teammate <name>` | team lead 自主 | 把某个 teammate 临时下线（benched）：最终 checkpoint + 关 session，重启后不被无参 `/reactivate-team` 唤醒，保留全量档案；日后 `/reactivate-team <name>` 唤回 |
 | remote-collab | `/remote-collab start\|pull\|push\|stop\|status` | team lead（或扁平工位）按用户要求 | 和另一台机器上的团队通过同一个 git 远端协作：一名 Haiku 查看成员定时查看远端，有发给本团队的文档才告诉 lead；lead 合并、推送；冲突一律退回并报告用户 |
 | broadcast-rule | `/broadcast-rule` | team lead 自主（用户同意该规则变更后） | 把一条规则变更发给每个在线 teammate，记进本团队常设的 `RULES_LEDGER.md` 并跟踪确认；不在线的 teammate 在被唤回时补上 |
-| prepare-restart | `/prepare-restart` | team lead 自主 / 用户 | 重启、升级或关机前：让在线成员 checkpoint 并核对落盘，全部确认后才告诉你可以重启 |
+| prepare-restart | `/prepare-restart` | team lead 自己调用（用户不用输入） | 你说要重启、升级或关机时，lead 先让在线成员 checkpoint 并核对落盘，全部确认后才告诉你可以重启 |
 
 **重要**：`/evaluate-team`、`/add-teammate`、`/remove-teammate`、`/bench-teammate`、`/broadcast-rule`、`/prepare-restart` 只在 **team lead 上下文**中有效。若当前是扁平工位误调用，skill 会立即报警并拒绝执行。
 

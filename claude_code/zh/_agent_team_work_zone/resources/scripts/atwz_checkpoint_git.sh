@@ -33,6 +33,10 @@ set -u
 
 SELF="$0"
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
+# Windows 路径写法（C:\a\b、C:/a/b → /c/a/b）：有 atwz_platform.sh 就加载它。兜底函数先定义，
+# 加载后被真函数替换；没有这个文件的副本照样能用。
+atwz_path() { printf '%s\n' "$1"; }
+[ -f "$SCRIPT_DIR/atwz_platform.sh" ] && . "$SCRIPT_DIR/atwz_platform.sh"
 P="checkpoint git:"
 
 say() { echo "$P $*"; }
@@ -73,7 +77,7 @@ write_mode() { # write_mode <conf> <mode>  —— 保留其他行和注释
 
 # ---- 工位路径 → zone/team/name/ref ----
 parse_ws() { # 设置 WS ZONE TEAM NAME REF CONF MODE；不可用时（输出后）返回 1
-    WS="${1:-}"
+    WS=$(atwz_path "${1:-}")
     case "$WS" in
         /*) ;;
         *) say "skipped: workstation path must be absolute"; return 1 ;;
@@ -162,8 +166,11 @@ save_snapshot() {
 # ---- save：commit（经内部子命令 _commit 在锁内运行）----
 commit_locked() {
     local gd f err untracked=() deleted=() short branch extra=""
-    gd=$(git -C "$WS" rev-parse --git-dir 2>/dev/null)
-    case "$gd" in /*) ;; *) gd="$WS/$gd" ;; esac
+    # --absolute-git-dir (git >= 2.13) also gives an absolute path on Windows, where --git-dir can return C:/… and fail the "/*" test
+    gd=$(git -C "$WS" rev-parse --absolute-git-dir 2>/dev/null) || {
+        gd=$(git -C "$WS" rev-parse --git-dir 2>/dev/null)
+        case "$gd" in /*) ;; *) gd="$WS/$gd" ;; esac
+    }
     if git -C "$WS" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 \
        || git -C "$WS" rev-parse -q --verify REBASE_HEAD >/dev/null 2>&1 \
        || git -C "$WS" rev-parse -q --verify CHERRY_PICK_HEAD >/dev/null 2>&1 \

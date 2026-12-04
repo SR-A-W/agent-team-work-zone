@@ -75,6 +75,8 @@ The upgrade script only replaces content between `FRAMEWORK:START` and `FRAMEWOR
 
 ## How to upgrade
 
+> ⚠ Don't install in your home directory (on Linux, macOS and Windows alike): the project's `.claude/` would be your user-level `~/.claude/`, so the framework's settings and hooks would apply to every Claude Code session on the machine. For a team with no particular project, make a directory such as `~/my-team` and install there.
+
 ### Recommended: one-button script
 
 In your project root (the one containing `_agent_team_work_zone/`), run:
@@ -131,7 +133,7 @@ When an upgrade crosses a major version (for example v1.x → v2.x), the dispatc
 
 ### After upgrading
 
-After an upgrade, restart your Claude Code sessions, and for each team that is running, have its lead run `/reactivate-team` — sessions and teammates that were already running may still be using the old skills.
+After an upgrade, restart your Claude Code sessions: before restarting, tell the lead you are about to restart and wait until it says you can; after restarting, run `/reactivate-team` for each running team — sessions and teammates that were already running may still be using the old skills.
 
 ### Update notice
 

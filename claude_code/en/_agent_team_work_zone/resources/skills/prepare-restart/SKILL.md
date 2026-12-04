@@ -3,10 +3,11 @@ name: prepare-restart
 description: >
   Before the user restarts, upgrades or closes the session: have every online teammate
   checkpoint, check that each file landed, and only when all are confirmed tell the user it is
-  safe to restart. Lead session only. The lead calls it itself when the user says they are about
-  to restart, upgrade or shut down; the user can also type /prepare-restart.
+  safe to restart. Lead session only. The lead calls it itself: when the user says they will
+  restart, upgrade, shut down or close the session, or when an update notice or upgrade output
+  appears in the session.
 disable-model-invocation: false
-allowed-tools: Read Bash SendMessage ToolSearch CronCreate CronDelete
+allowed-tools: Read Bash SendMessage ToolSearch CronCreate CronDelete ListAgents TaskStop
 ---
 
 # `/prepare-restart` — Check before a restart
@@ -21,9 +22,10 @@ You should be a team lead (workstation ending in `_team`, containing `roundtable
 
 ## Step 1: List the teammates
 
-1. Read `<project root>/_agent_team_work_zone/<SELF>_team/TEAMMATE_INFO.json` and take the members whose `status` is active or idle (the registry description treats idle as active); skip benched ones (they wrote a final checkpoint when benched). Empty list → tell the user "no online teammates, you can restart" and stop.
+1. Read `<project root>/_agent_team_work_zone/<SELF>_team/TEAMMATE_INFO.json` and take the members whose `status` is active or idle (the registry description treats idle as active); skip benched ones (they wrote a final checkpoint when benched). Empty list → do item 4 first; if there are no temporary teammates either, tell the user "no online teammates, you can restart" and stop.
 2. Note the current time `T0`: once as `date -u +%s` and once as `date -u +%Y-%m-%dT%H:%M:%SZ`.
 3. Each teammate's absolute workstation path is `<project root>/_agent_team_work_zone/<SELF>_team/teammates/<name>` (`<project root>` = the absolute directory that contains `_agent_team_work_zone/`).
+4. Also use ListAgents to see whether any name under Teammates is still running but not in the registry. If so, list each one for the user: they are temporary teammates, they will not be restored after the restart, and anything they have not written to disk will be lost; the user decides whether to TaskStop them first or leave them. (ATWZ names three kinds of agent: a *registered teammate* has a workstation and a registry entry; a *temporary teammate* is an Agent call with `name` that has neither; a *subagent* is a call without `name`. Claude Code calls both of the first two 'teammates'.) If ListAgents or TaskStop is a deferred tool, load it first with ToolSearch (`select:ListAgents,TaskStop`).
 
 ## Step 2: Send the request
 
@@ -43,7 +45,7 @@ send your confirmation line "Checkpoint written by …" to team-lead with SendMe
   confirmation line to team-lead with SendMessage (plain output does not reach me).
   Keep your scheduled task; do not delete it.
   ```
-- If SendMessage reports `No agent named … addressable`, record that teammate as "no longer online" and do not wait for it.
+- If SendMessage returns an error saying no agent of that name is addressable or reachable (seen so far: `No agent named 'X' is currently addressable` and `No agent named 'X' is reachable.`; treat any future wording with that meaning the same way), record that teammate as "no longer online" and do not wait for it.
 - After an in-process teammate has been ended with TaskStop or shut down, a message to its name does not report "not addressable": it restarts the teammate with its earlier conversation (tested on Claude Code 2.1.316). Teammates stopped by `/bench-teammate` are already benched and not on the list; if an active teammate had in fact been stopped, this message restarts it, and it can still write its checkpoint, which is acceptable. When the SendMessage result says "resumed it as an in-process teammate", note it, and say in the report that it wrote its checkpoint after being restarted.
 
 ## Step 3: Set a one-off reminder, then end the turn
@@ -67,7 +69,7 @@ send your confirmation line "Checkpoint written by …" to team-lead with SendMe
 
 For the teammate that replied, run:
 
-    bash <project root>/_agent_team_work_zone/resources/scripts/atwz_checkpoint_write.sh verify <absolute path of its workstation>
+    bash "<project root>/_agent_team_work_zone/resources/scripts/atwz_checkpoint_write.sh" verify "<absolute path of its workstation>"
 
 - `ok last=<time>` and that time is not earlier than `T0` → "confirmed".
 - `ok` but earlier than `T0` → "receipt arrived but the file was not updated"; `incomplete: …` → "file incomplete". Reply asking it to do `/checkpoint` once more (begin and finish, as `/checkpoint` says), and wait for its receipt.
@@ -85,7 +87,7 @@ If this team has a `remote_collab.json` with `watch_mode` `"script"` (background
 
 **The reminder fires and someone is still not confirmed** → tell the user which teammates, and for each which case it is:
 
-- "no longer online" (not addressable): after the restart it is restored from the version on disk (give the `last=` time from `verify`, or `incomplete` / `missing`);
+- "no longer online" (the error said it could not be found): after the restart it is restored from the version on disk (give the `last=` time from `verify`, or `incomplete` / `missing`);
 - addressable but no receipt: it may be in a long turn, waiting on a permission prompt, or stuck — these cannot be told apart from here;
 - receipt arrived but the file was not updated or is incomplete: say what is missing.
 

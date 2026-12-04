@@ -64,6 +64,8 @@ git mv _agent_team_work_zone/<english_name> _agent_team_work_zone/<english_name>
 mv _agent_team_work_zone/<english_name> _agent_team_work_zone/<english_name>_team
 ```
 
+If the rename fails (common on Windows when a file in the directory is open, or a process has its working directory inside it) → tell the user the exact error and do not go on with the later steps; ask the user to close whatever is using the directory, then run this again.
+
 At this point:
 - `README.md`, `notes.md`, `TODO.md`, `ACTIVE_JOBS.md`, `COMPLETED_JOBS.md` are all retained, only the parent directory changes
 - No files lost

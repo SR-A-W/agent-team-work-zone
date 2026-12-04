@@ -70,10 +70,40 @@ cp_framework_files() {
         fi
     done
 
+    # Copy beside the old directory first, then swap with two renames, so the old directory is
+    # never deleted in place: on Windows "rm -rf" can stop halfway (a file in use) and leave a
+    # half-deleted resources/ that the hooks still point into. The temporary names start with a dot
+    # so that the migrations' "$TARGET_DIR"/*/ workstation scan never picks them up.
+    local new old
     for d in "$@"; do
         print_step "$d/"
-        rm -rf "$tgt_root/$d"
-        cp -r "$src_root/$d" "$tgt_root/$d"
+        new="$tgt_root/.$d.new.$$"; old="$tgt_root/.$d.old.$$"
+        # Leftovers of an earlier run (other process ids); best effort: on Windows they may still be locked.
+        # An old copy is removed only while $d/ itself exists: otherwise it may be the user's only copy.
+        rm -rf "$tgt_root/.$d.new."* 2>/dev/null || true
+        if [ -e "$tgt_root/$d" ]; then rm -rf "$tgt_root/.$d.old."* 2>/dev/null || true; fi
+        if ! cp -r "$src_root/$d" "$new"; then
+            rm -rf "$new"
+            print_error "Could not copy $d/ — $tgt_root/$d is unchanged."
+            return 1
+        fi
+        if { [ -e "$tgt_root/$d" ] || [ -L "$tgt_root/$d" ]; } && ! mv "$tgt_root/$d" "$old"; then
+            rm -rf "$new"
+            print_error "Could not move the old $d/ aside (a file in it may be in use) — $tgt_root/$d is unchanged."
+            print_error "Close running Claude Code sessions in this project and re-run the upgrade."
+            return 1
+        fi
+        if ! mv "$new" "$tgt_root/$d"; then
+            rm -rf "$new" 2>/dev/null || true
+            if [ -e "$old" ] && ! mv "$old" "$tgt_root/$d"; then
+                print_error "Could not move the new $d/ into place, nor put the old one back: $tgt_root/$d is missing."
+                print_error "Your previous copy is at $old — rename it back to $tgt_root/$d, then re-run the upgrade."
+                return 1
+            fi
+            print_error "Could not move the new $d/ into place — the old one was put back; $tgt_root/$d is unchanged."
+            return 1
+        fi
+        rm -rf "$old" 2>/dev/null || print_warn "Could not remove $old (a file in it may be in use); delete it later."
     done
 }
 
@@ -696,4 +726,24 @@ write_version() {
     local tmp; tmp="$(mktemp_beside "$path")"
     printf '%s\n' "$ver" > "$tmp"
     mv "$tmp" "$path"
+}
+
+# home_check <project root> <line 1 (the resolved path is appended)> <line 2> <line 3> <line 4>
+# Project root = the home folder? Then its .claude/ is the user-level ~/.claude/. Match: the same
+# path after resolving symlinks, or the same directory (-ef); a subfolder of $HOME is fine. On a
+# match: print the four lines (bold red when stdout is a terminal and NO_COLOR is unset) and return
+# 1, so the caller exits without changing anything. No input is read. ATWZ_ALLOW_HOME=1 (exported by
+# --allow-home on the entry points) skips the check and prints nothing; ATWZ_ASSUME_YES does not.
+# Returns 0 = go on, 1 = stop. Runs before anything is written.
+# Text comes from the caller.
+home_check() {
+    local root home on="" off=""
+    [ "${ATWZ_ALLOW_HOME:-}" = "1" ] && return 0
+    [ -n "${HOME:-}" ] || return 0
+    root="$(CDPATH= cd -P -- "$1" 2>/dev/null && pwd -P)" || return 0
+    home="$(CDPATH= cd -P -- "$HOME" 2>/dev/null && pwd -P)" || return 0
+    [ "$root" = "$home" ] || [ "$root" -ef "$home" ] || return 0
+    if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then on=$'\033[1;31m'; off=$'\033[0m'; fi
+    printf '%s%s%s\n' "$on" "$2$root" "$off" "$on" "$3" "$off" "$on" "$4" "$off" "$on" "$5" "$off"
+    return 1
 }

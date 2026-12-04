@@ -44,6 +44,19 @@ MAX_CONSECUTIVE_NUDGES=3      # 硬安全帽：连续逼 checkpoint 上限，防
 
 payload=$(cat)
 
+# Windows（Git Bash）：安装程序把 jq.exe 放在 <项目>/.claude/bin，这里把它加进 PATH。写在脚本里、不写在
+# hook 命令里，是因为安装和升级合并设置时会用模板替换 hook 命令。Linux/macOS 上一般没有这个目录，什么都不做。
+_atwz_add_bin() { # _atwz_add_bin <项目目录>
+    [ -d "$1/.claude/bin" ] || return 0
+    case "$(uname -s 2>/dev/null)" in
+        MINGW*|MSYS*|CYGWIN*) PATH="/usr/bin:$1/.claude/bin:$PATH" ;;
+        *) PATH="$1/.claude/bin:$PATH" ;;
+    esac
+}
+_atwz_d="${CLAUDE_PROJECT_DIR:-$PWD}"
+command -v cygpath >/dev/null 2>&1 && _atwz_d=$(cygpath -u -- "$_atwz_d" 2>/dev/null || printf '%s' "$_atwz_d")
+_atwz_add_bin "$_atwz_d"
+
 # 没 jq 无法解析 payload → 放行（不确定就别阻塞）
 command -v jq >/dev/null 2>&1 || exit 0
 
@@ -70,11 +83,17 @@ cwd=$(echo "$payload" | jq -r '.cwd // empty' 2>/dev/null)
 # 取不到或其下无工位根时，再回退到 cwd 向上 dirname 回溯（cwd 可能是子目录，如 claude_code/）。
 # 二者皆失败 → 放行，绝不阻塞。
 project_root="${CLAUDE_PROJECT_DIR:-}"
+[ -n "$project_root" ] && command -v cygpath >/dev/null 2>&1 && project_root=$(cygpath -u -- "$project_root" 2>/dev/null || printf '%s' "$project_root")
 if [ -z "$project_root" ] || [ ! -d "$project_root/_agent_team_work_zone" ]; then
     project_root="$cwd"
-    while [ "$project_root" != "/" ] && [ ! -d "$project_root/_agent_team_work_zone" ]; do
-        project_root=$(dirname "$project_root")
+    # Windows 的 cwd 是 C:\a\b 写法：先换成 C:/a/b。循环在上一级不再变化（到了 / 或 C:/）或得到 "."（纯反斜杠路径、相对路径）时停下
+    case "$project_root" in [A-Za-z]:\\*) project_root=${project_root//\\//} ;; esac
+    while [ ! -d "$project_root/_agent_team_work_zone" ]; do
+        _parent=$(dirname "$project_root")
+        { [ "$_parent" = "$project_root" ] || [ "$_parent" = . ]; } && break
+        project_root=$_parent
     done
+    command -v jq >/dev/null 2>&1 || _atwz_add_bin "$project_root"
 fi
 [ -d "$project_root/_agent_team_work_zone" ] || exit 0
 

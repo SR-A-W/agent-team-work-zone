@@ -39,15 +39,15 @@ Before starting, confirm you are a teammate (not the lead):
 
 - Your workstation should be at `_agent_team_work_zone/<team_name>/teammates/<self_name>/` (under the teammates subdirectory)
 - If you are the team lead (workstation directly at `_agent_team_work_zone/<name>_team/`), **this skill does not apply** — leads don't use /checkpoint; leads track team state via TEAMMATE_INFO.json
-- **Confirm this workstation is actually yours (fail-closed, defense-in-depth)**: (a) your identity comes from **your own spawn prompt**, not from a hook reminder's text; (b) a `README.md` exists at the target `teammates/<self_name>/` naming you. If the *only* reason you are running `/checkpoint` is a reminder naming a workstation you cannot independently confirm is yours — e.g. you were spawned as a subagent by a teammate and have no workstation of your own — **REFUSE, write nothing, and report back to whoever spawned you.**
+- **Confirm this workstation is actually yours (fail-closed, defense-in-depth)**: (a) your identity comes from **your own spawn prompt**, not from a hook reminder's text. Your spawn prompt was sent to you by /spawn-team, /add-teammate, /reactivate-team or /quickstart, gives your workstation path, and has you write `.started`. If you hold no such spawn prompt, you are not a registered teammate: do not run this skill, write nothing, and tell whoever spawned you; (b) a `README.md` exists at the target `teammates/<self_name>/` naming you. If the *only* reason you are running `/checkpoint` is a reminder naming a workstation you cannot independently confirm is yours — e.g. you were spawned as a subagent by a teammate and have no workstation of your own — **REFUSE, write nothing, and report back to whoever spawned you.**
 
 ## Flow
 
 ### Step 0: Start the drafts
 
-Run, with the ABSOLUTE path of your workstation (your spawn prompt gives it; never use a relative path — your working directory is not necessarily the project root):
+Run, with the ABSOLUTE path of your workstation (your spawn prompt gives it; never use a relative path — your working directory is not necessarily the project root). Keep the path as given, inside the quotes: on Windows it may be written `C:\…`, and without quotes bash drops the backslashes; the script converts the form itself:
 
-    bash <workstation>/../../../resources/scripts/atwz_checkpoint_write.sh begin <workstation> --trigger <task_completed|idle|manual|lead_request> --lang en
+    bash "<workstation>/../../../resources/scripts/atwz_checkpoint_write.sh" begin "<workstation>" --trigger <task_completed|idle|manual|lead_request> --lang en
 
 It prints the paths of two drafts in `<workstation>/.checkpoint_draft/`: `part_a.md` (the nine Part A headings, each followed by `(to fill)`) and `journal_entry.md` (the subject, the four journal items, and one line for the summary of the previous entry's verbatim turns). You do not need to read the whole old `working-context.md`; only if you want last time's Part A for reference, read it from the top down to the `## Part B` line.
 
@@ -95,7 +95,7 @@ If there is genuinely no new conversation / progress this time (rare), write a m
 
 ### Step 3b: Run finish
 
-    bash <workstation>/../../../resources/scripts/atwz_checkpoint_write.sh finish <workstation>
+    bash "<workstation>/../../../resources/scripts/atwz_checkpoint_write.sh" finish "<workstation>"
 
 - Output of one or more `failed: <what>` lines (exit 1; one line per problem): the old file is untouched and the drafts are kept as they are. Fix the drafts as the lines say and run `finish` again directly (do not run begin again: it would empty the drafts), until it prints `written …`.
 - Output ends with `written <path> sections=9 journal=yes|no`: done. A line before it starting with `checkpoint git:` comes from the git save: if the project has not enabled checkpoint git saving there is no such line; otherwise it is `saved …` or `skipped: <reason>`. Never retry it, never "fix" a skip, never run other git commands as part of /checkpoint. To recover a saved copy later: `atwz_checkpoint_git.sh list <workstation>` / `restore <workstation> [file…]`.

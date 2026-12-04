@@ -157,7 +157,7 @@ After creation, **the very first run must be triggered manually with Run Now**. 
 #### Mutually exclusive with Option 1
 
 - HPC has no Desktop app — **cannot** use this option; HPC must use Option 1.
-- macOS / Windows can technically run Option 1 (tmux + `/loop`), but Desktop already supports this natively — no need to take the long way around; prefer Option 2 locally.
+- macOS can technically run Option 1 (tmux + `/loop`), but Desktop already supports this natively — no need to take the long way around; prefer Option 2 locally. Windows has no tmux, so Option 1's tmux part is not available there; `/loop` itself does not need tmux.
 
 ### Option 3: cloud / GitHub-driven (outside the scope of this template)
 

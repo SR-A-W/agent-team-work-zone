@@ -20,6 +20,10 @@
 #         (earlier snapshots written by this script, and only those, are dropped), demotes the
 #         previous entry's verbatim turns to the one-line summary written in the journal draft,
 #         and adds the new entry (at the end, or right below the marker line of a newest-first file).
+#         When the new file is over 80 KB it moves the oldest Part B entries, whole, to the end of
+#         <ws>/working-context.archive.md until the file is at most 40 KB (the 3 newest journal
+#         entries and the newest auto-preserved snapshot always stay), and keeps one pointer line
+#         below the Part B heading.
 # verify  read-only. Prints one line: "ok last=<_Last updated>" (plus " written_by_hand" when
 #         the file has no line written by this script), "incomplete: <what is missing>", or
 #         "missing". Exit 0 for ok, 1 otherwise.
@@ -39,6 +43,11 @@ set -u
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
 SELF="$SCRIPT_DIR/atwz_checkpoint_write.sh"
+
+# Windows path forms (C:\a\b, C:/a/b → /c/a/b): atwz_platform.sh, if present. The fallback is defined first,
+# so loading the file replaces it and a copy without the file still works.
+atwz_path() { printf '%s\n' "$1"; }
+[ -f "$SCRIPT_DIR/atwz_platform.sh" ] && . "$SCRIPT_DIR/atwz_platform.sh"
 
 usage() {
     echo "usage: atwz_checkpoint_write.sh begin <ws> --trigger <task_completed|idle|manual|lead_request> [--no-journal] [--lang zh|en] | finish <ws> | verify <ws>" >&2
@@ -104,7 +113,7 @@ set_lang() { # set_lang zh|en
 }
 
 check_ws() { # check_ws <ws> → sets WS WC DRAFT
-    WS="${1%/}"
+    WS=$(atwz_path "$1"); WS="${WS%/}"
     case "$WS" in /*) ;; *) echo "error: <ws> must be an absolute path: $1" >&2; exit 2 ;; esac
     [ -d "$WS" ] || { echo "error: not a directory: $WS" >&2; exit 2; }
     [ "$(basename "$(dirname "$WS")")" = teammates ] || { echo "error: not a teammate workstation (…/teammates/<name>): $WS" >&2; exit 2; }
@@ -345,6 +354,90 @@ build_part_b() {
     }' "$1"
 }
 
+# ---------------------------------------------------------------- rotation
+# rotate_part_b <assembled> <archive> <out> <iso> <lang>
+# If <assembled> is over ROT_HIGH bytes: move the oldest Part B entries (oldest by the timestamp in
+# the heading, not by position) to the end of <archive> until the rest is at most ROT_LOW bytes.
+# The ROT_KEEP newest journal entries and the newest auto-preserved snapshot are never moved, even
+# if the rest stays over ROT_LOW. <archive> is only appended to. The pointer line below the Part B
+# heading is replaced. Writes the result to <out> and prints the number of entries moved; prints 0
+# (and writes nothing) when nothing was moved or the archive could not be written.
+ROT_HIGH=81920; ROT_LOW=40960; ROT_KEEP=3
+rotate_part_b() {
+    local size work res cnt first last total earliest ptr
+    size=$(wc -c < "$1" | tr -d ' ')
+    [ "$size" -gt "$ROT_HIGH" ] || { echo 0; return 0; }
+    work=$(dirname "$3")
+    res=$(LC_ALL=C awk -v k1="$KEEP_ZH" -v k2="$KEEP_EN" -v k3="$KEEP_OLD_EN" -v keep="$ROT_KEEP" \
+        -v low="$ROT_LOW" -v size="$size" -v mo="$work/rot_moved" -v ko="$work/rot_kept" '
+    function trim(s) { sub(/\r$/, "", s); sub(/[ \t]+$/, "", s); return s }
+    function ts(s,   a) { a = s; sub(/^### /, "", a); sub(/[ \t].*$/, "", a); return a }
+    { n++; L[n] = $0 }
+    END {
+        b = 0; for (k = 1; k <= n; k++) if (trim(L[k]) ~ /^## Part B/) { b = k; break }
+        ne = 0
+        if (b) for (k = b + 1; k <= n; k++) {
+            t = trim(L[k])
+            if (t ~ /^### [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/) {
+                ne++; S[ne] = k; TS[ne] = ts(t); SN[ne] = (index(t, k1) || index(t, k2) || index(t, k3)) ? 1 : 0
+            }
+        }
+        for (i = 1; i <= ne; i++) {
+            E[i] = (i < ne ? S[i + 1] - 1 : n); BY[i] = 0
+            for (k = S[i]; k <= E[i]; k++) BY[i] += length(L[k]) + 1
+        }
+        # protect the newest snapshot and the keep newest journal entries
+        p = 0; for (i = 1; i <= ne; i++) if (SN[i] && (!p || TS[i] >= TS[p])) p = i
+        if (p) P[p] = 1
+        for (r = 1; r <= keep; r++) {
+            p = 0; for (i = 1; i <= ne; i++) if (!SN[i] && !P[i] && (!p || TS[i] >= TS[p])) p = i
+            if (p) P[p] = 1
+        }
+        cur = size + 120; cnt = 0; first = ""; last = ""
+        while (cur > low) {
+            p = 0; for (i = 1; i <= ne; i++) if (!P[i] && !M[i] && (!p || TS[i] < TS[p])) p = i
+            if (!p) break
+            M[p] = 1; cur -= BY[p]; cnt++
+            if (first == "" || TS[p] < first) first = TS[p]
+            if (last == "" || TS[p] > last) last = TS[p]
+        }
+        if (!cnt) { print 0; exit }
+        for (i = 1; i <= ne; i++) if (M[i]) for (k = S[i]; k <= E[i]; k++) X[k] = 1
+        for (k = 1; k <= n; k++) if (X[k]) print L[k] > mo; else print L[k] > ko
+        print cnt " " first " " last
+    }' "$1") || { echo 0; return 0; }
+    cnt=${res%% *}
+    [ "${cnt:-0}" -gt 0 ] 2>/dev/null || { echo 0; return 0; }
+    first=$(echo "$res" | cut -d' ' -f2); last=$(echo "$res" | cut -d' ' -f3)
+    {
+        [ -s "$2" ] && printf '\n'
+        printf '<!-- moved by atwz_checkpoint_write.sh at %s: %s entries, %s … %s -->\n' "$4" "$cnt" "$first" "$last"
+        cat "$work/rot_moved"
+    } >> "$2" || { echo 0; return 0; }
+    total=$(LC_ALL=C awk '/^### [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/ { c++; t = $2; if (e == "" || t < e) e = t } END { print c + 0 " " e }' "$2")
+    earliest=${total#* }; total=${total%% *}
+    if [ "$5" = zh ]; then
+        ptr="<!-- 较早的条目在 working-context.archive.md（共 $total 条，最早 $earliest） -->"
+    else
+        ptr="<!-- Earlier entries are in working-context.archive.md ($total in all, earliest $earliest) -->"
+    fi
+    # pointer: drop the old one, then put it below the Part B note (above it when the note is the
+    # newest-first marker, so that new entries never land above the pointer)
+    LC_ALL=C awk -v ptr="$ptr" -v nz="$NEWEST_ZH" -v ne="$NEWEST_EN" '
+    { t = $0; sub(/\r$/, "", t) }
+    !b && t ~ /^## Part B/ { print; b = 1; st = 1; next }
+    st == 1 {
+        if (t ~ /^<!--/ && index(t, "working-context.archive.md")) next
+        if (t ~ /^<!--/ && !index(t, nz) && !index(t, ne)) { print; print ptr; st = 2; next }
+        print ptr; st = 2
+    }
+    st == 2 && t ~ /^<!--/ && index(t, "working-context.archive.md") { next }
+    t ~ /^### [0-9]/ { st = 3 }
+    { print }
+    END { if (st == 1) print ptr }' "$work/rot_kept" > "$3" || { echo 0; return 0; }
+    echo "$cnt"
+}
+
 # ---------------------------------------------------------------- finish
 cmd_finish() {
     [ $# -eq 1 ] || usage
@@ -403,6 +496,10 @@ cmd_finish() {
         cat "$work/new_b"
     } > "$work/assembled" || { echo "failed: could not assemble the new file"; rm -rf "$work"; exit 1; }
 
+    local rotated
+    rotated=$(rotate_part_b "$work/assembled" "$WS/working-context.archive.md" "$work/rotated" "$iso" "$lang")
+    if [ "${rotated:-0}" -gt 0 ] 2>/dev/null; then mv -f "$work/rotated" "$work/assembled"; else rotated=0; fi
+
     local tmp
     tmp=$(mktemp "$WS/.working-context.md.XXXXXX") || { echo "failed: mktemp in $WS"; rm -rf "$work"; exit 1; }
     if [ -f "$WC" ]; then
@@ -410,12 +507,15 @@ cmd_finish() {
     else
         chmod "$(file_mode_for_new)" "$tmp" 2>/dev/null || true
     fi
-    if ! cat "$work/assembled" > "$tmp" || ! mv -f "$tmp" "$WC"; then
+    # mv retried once after 1 s: on Windows replacing a file that another process has open can fail briefly
+    if ! cat "$work/assembled" > "$tmp" || { ! mv -f "$tmp" "$WC" && { sleep 1; ! mv -f "$tmp" "$WC"; }; }; then
         rm -f "$tmp"; rm -rf "$work"
         echo "failed: could not replace $WC; the old file is unchanged and the drafts are kept"
+        [ "$rotated" -gt 0 ] && echo "note: $rotated entries were already copied to working-context.archive.md; they are still in $WC too"
         exit 1
     fi
     rm -rf "$DRAFT"
+    [ "$rotated" -gt 0 ] && echo "rotated $rotated entries to working-context.archive.md"
 
     if [ -f "$SCRIPT_DIR/atwz_checkpoint_git.sh" ]; then
         bash "$SCRIPT_DIR/atwz_checkpoint_git.sh" save "$WS"

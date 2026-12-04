@@ -59,6 +59,8 @@ git mv _agent_team_work_zone/<english_name> _agent_team_work_zone/<english_name>
 mv _agent_team_work_zone/<english_name> _agent_team_work_zone/<english_name>_team
 ```
 
+改名失败（Windows 上，目录里有文件正被打开、或有进程的当前目录在里面时常见）→ 照实告诉用户报错原文，先不做后面的步骤；请用户关掉占用这个目录的程序后再运行一次。
+
 此时：
 - `README.md`、`notes.md`、`TODO.md`、`ACTIVE_JOBS.md`、`COMPLETED_JOBS.md` 都保留，只是换了父目录
 - 没有丢任何文件

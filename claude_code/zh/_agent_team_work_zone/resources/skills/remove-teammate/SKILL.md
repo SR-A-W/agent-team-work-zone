@@ -138,6 +138,7 @@ mv _agent_team_work_zone/<SELF>_team/roundtable/<file>.md _agent_team_work_zone/
 
 jq 示例（如果可用）——**带校验的原子写入**：`jq --arg` 自动转义（杜绝自由文本里的 ASCII 引号破坏 JSON）+ self-gen UTC 时间戳，写临时文件 → `jq empty` 解析校验 → 备份 `.bak` → 原子 `mv`；任一步失败即不落盘。**不要手写/手改 JSON**。
 ```bash
+_root='<项目根>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # Windows 上用安装程序放的 jq.exe；<项目根> 填包含 _agent_team_work_zone/ 的目录的绝对路径，原样粘贴（反斜杠写法也可以）
 info=_agent_team_work_zone/<SELF>_team/TEAMMATE_INFO.json
 name="<昵称>"
 reason="<原因>"
@@ -148,8 +149,8 @@ tmp="$(mktemp "$(dirname "$info")/.info.XXXXXX")" && cp -p "$info" "$tmp" \
   .offboarded_teammates += [{name: $n, offboarded_at: $ts, reason: $r}] |
   .active_teammates |= map(select(.name != $n)) |
   .updated_at = $ts
-' "$info" > "$tmp" \
-  && jq empty "$tmp" \
+' < "$info" > "$tmp" \
+  && jq empty < "$tmp" \
   && cp "$info" "$info.bak" \
   && mv "$tmp" "$info" || rm -f "$tmp"
 ```

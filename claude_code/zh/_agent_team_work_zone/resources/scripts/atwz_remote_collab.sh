@@ -107,30 +107,36 @@ fail() { echo "failed: $*"; exit 5; }
 abs_path() { if [ -d "$(dirname "$1")" ]; then printf '%s/%s' "$(cd "$(dirname "$1")" && pwd -P)" "$(basename "$1")"; else printf '%s' "$1"; fi; }
 
 script_dir=$(cd "$(dirname "$0")" && pwd -P)
+# Windows path forms (C:\a\b, C:/a/b → /c/a/b) and jq.exe on PATH: atwz_platform.sh, if present. The fallback
+# is defined first, so loading the file replaces it and a copy without the file still works.
+atwz_path() { printf '%s\n' "$1"; }
+[ -f "$script_dir/atwz_platform.sh" ] && . "$script_dir/atwz_platform.sh"
 proj_root=$(cd "$script_dir/../../.." && pwd -P)
 lock="$script_dir/atwz_git_lock.sh"
 zone="_agent_team_work_zone"
 
 command -v git >/dev/null 2>&1 || fail "git is not installed"
 command -v jq >/dev/null 2>&1 || fail "jq is not installed"
+[ -z "$config" ] || config=$(atwz_path "$config")
 [ -n "$config" ] && [ -f "$config" ] || fail "config not found: $config"
 config="$(cd "$(dirname "$config")" && pwd -P)/$(basename "$config")"
 team_dir=$(dirname "$config")
 if [ "$cmd" = cron-expr ]; then
     # Only reads the interval from the configuration and the local time: no lock, no fetch
-    [ -n "$interval" ] || interval=$(jq -r '.interval // empty' "$config" 2>/dev/null)
+    [ -n "$interval" ] || interval=$(jq -r '.interval // empty' < "$config" 2>/dev/null)
     [ -n "$interval" ] || interval=30m
     exec bash "$script_dir/atwz_cron_expr.sh" --interval "$interval"
 fi
 [ "$cmd" != check ] || [ -n "$seen" ] || fail "check needs --seen <file>"
 if [ -n "$seen" ]; then
+    seen=$(atwz_path "$seen")
     mkdir -p "$(dirname "$seen")" 2>/dev/null
     seen="$(cd "$(dirname "$seen")" && pwd -P)/$(basename "$seen")" || fail "cannot use --seen $seen"
 fi
 printf '%s' "$respawn_after" | grep -Eq '^[0-9]+$' || usage
 printf '%s' "$max_hours" | grep -Eq '^[0-9]+([.][0-9]+)?$' || usage
-[ -z "$journal" ] || journal=$(abs_path "$journal")
-[ -z "$loop_job" ] || loop_job=$(abs_path "$loop_job")
+[ -z "$journal" ] || journal=$(abs_path "$(atwz_path "$journal")")
+[ -z "$loop_job" ] || loop_job=$(abs_path "$(atwz_path "$loop_job")")
 self_script="$script_dir/$(basename "$0")"
 cd "$proj_root" || fail "cannot enter project root $proj_root"
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || fail "not inside a git work tree"
@@ -150,11 +156,11 @@ if { [ "$cmd" = check ] || [ "$cmd" = pull ] || [ "$cmd" = push ]; } && [ -z "${
     exit "$rc"
 fi
 
-remote=$(jq -r '.remote // empty' "$config" 2>/dev/null)
-branch=$(jq -r '.branch // empty' "$config" 2>/dev/null)
-self_team=$(jq -r '.self_team // empty' "$config" 2>/dev/null)
-partner_team=$(jq -r '.partner_team // empty' "$config" 2>/dev/null)
-watcher=$(jq -r '.watcher // empty' "$config" 2>/dev/null)
+remote=$(jq -r '.remote // empty' < "$config" 2>/dev/null)
+branch=$(jq -r '.branch // empty' < "$config" 2>/dev/null)
+self_team=$(jq -r '.self_team // empty' < "$config" 2>/dev/null)
+partner_team=$(jq -r '.partner_team // empty' < "$config" 2>/dev/null)
+watcher=$(jq -r '.watcher // empty' < "$config" 2>/dev/null)
 [ -n "$remote" ] && [ -n "$branch" ] && [ -n "$self_team" ] || fail "config lacks remote, branch or self_team"
 rref="refs/remotes/$remote/$branch"
 prefix=$(git rev-parse --show-prefix 2>/dev/null)
@@ -167,14 +173,15 @@ ours="$self_team
 $self_team/lead"
 if [ -f "$team_dir/TEAMMATE_INFO.json" ]; then
     ours="$ours
-$(jq -r --arg t "$self_team" '.active_teammates[]?.name | "\($t)/\(.)"' "$team_dir/TEAMMATE_INFO.json" 2>/dev/null)
-$(jq -r '.lead_name // empty' "$team_dir/TEAMMATE_INFO.json" 2>/dev/null)"
+$(jq -r --arg t "$self_team" '.active_teammates[]?.name | "\($t)/\(.)"' < "$team_dir/TEAMMATE_INFO.json" 2>/dev/null | tr -d '\r')
+$(jq -r '.lead_name // empty' < "$team_dir/TEAMMATE_INFO.json" 2>/dev/null | tr -d '\r')"
 fi
 is_ours() { [ -n "$1" ] && printf '%s\n' "$ours" | grep -Fxq -- "$1"; }
 
 # Value of one frontmatter field (the file content is on standard input)
 fm_get() {
-    awk -v k="$1" 'NR == 1 { if ($0 != "---") exit; next }
+    awk -v k="$1" '{ sub(/\r$/, "") }   # a CRLF checkout (Windows core.autocrlf=true) must still match "---"
+        NR == 1 { if ($0 != "---") exit; next }
         $0 == "---" { exit }
         index($0, k ":") == 1 { v = substr($0, length(k) + 2); gsub(/^[ \t]+|[ \t\r]+$/, "", v); print v; exit }'
 }
@@ -428,7 +435,9 @@ EOF
     done
     ;;
 watch)
-    [ -n "$interval" ] || interval=$(jq -r '.script_interval // empty' "$config" 2>/dev/null)
+    # Not on Windows: Git Bash's ps has no -o, so a running watch could not be recognised or stopped
+    case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) fail "the background watch script is not available on Windows; use the watcher-teammate mode (watch_mode \"teammate\") instead" ;; esac
+    [ -n "$interval" ] || interval=$(jq -r '.script_interval // empty' < "$config" 2>/dev/null)
     [ -n "$interval" ] || interval=3000
     secs=$(to_secs "$interval") || usage
     [ "$secs" -ge 60 ] || usage
@@ -483,10 +492,10 @@ watch-stop)
     exit 0
     ;;
 status)
-    echo "config | remote=$remote branch=$branch self_team=$self_team partner_team=${partner_team:-unknown} watcher=${watcher:-none} interval=$(jq -r '.interval // "-"' "$config") push_permission=$(jq -r '.push_permission // "-"' "$config") stopped_at=$(jq -r '.stopped_at // "-"' "$config")"
-    wmode=$(jq -r '.watch_mode // "teammate"' "$config" 2>/dev/null)
+    echo "config | remote=$remote branch=$branch self_team=$self_team partner_team=${partner_team:-unknown} watcher=${watcher:-none} interval=$(jq -r '.interval // "-"' < "$config") push_permission=$(jq -r '.push_permission // "-"' < "$config") stopped_at=$(jq -r '.stopped_at // "-"' < "$config")"
+    wmode=$(jq -r '.watch_mode // "teammate"' < "$config" 2>/dev/null)
     if [ "$wmode" = script ]; then
-        echo "watch_mode | script interval=$(jq -r '.script_interval // "50m"' "$config" 2>/dev/null)"
+        echo "watch_mode | script interval=$(jq -r '.script_interval // "50m"' < "$config" 2>/dev/null)"
         p=$(pid_in_file)
         if [ -z "$p" ] && [ ! -f "$pidf" ]; then echo "watch | not running"
         elif pid_is_watch "$p"; then echo "watch | running pid=$p since=$(sed -n 's/^started_at=//p' "$pidf")"

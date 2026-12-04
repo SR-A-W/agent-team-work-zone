@@ -18,7 +18,7 @@ allowed-tools: Read Write Edit Glob Grep Bash Agent SendMessage TaskStop Skill
 
 - 两种查看方式，start 时问用户（默认第 1 种），都只 fetch、不动工作目录：
   - **查看成员方式**（第 1 种、默认）：一名常驻的 Haiku **查看成员**自己建一个定时任务（CronCreate），默认每 30 分钟用脚本查看一次远端；有发给本团队的新文档时，在自己工位写一份摘要文件，再给 lead 发一条不超过 5 行的消息；只有其他变动时发一两行；没有更新不发。它只查看和整理，不合并、不派活。每查看 12 轮重新派生一次。
-  - **后台脚本方式**（第 2 种）：没有常驻成员。lead 用 Bash 工具的后台运行方式启动脚本，脚本自己循环查看（默认每 50 分钟），有事才退出；进程退出时 Claude Code 唤起 lead，lead 再起一个一次性 Haiku 子代理写摘要。
+  - **后台脚本方式**（第 2 种）：没有常驻成员。lead 用 Bash 工具的后台运行方式启动脚本，脚本自己循环查看（默认每 50 分钟），有事才退出；进程退出时 Claude Code 唤起 lead，lead 再起一个一次性 Haiku 子代理写摘要。**Windows 上没有这种方式**（Git Bash 的 `ps` 认不出正在运行的脚本，脚本会拒绝启动）：在 Windows 上不问查看方式，直接用第 1 种。
 - lead 要处理时运行 `/remote-collab pull` 把远端合并进来；写了给对方的文档、或做完对方在等的事之后，运行 `/remote-collab push` 推上去。
 - 所有 git 命令都由脚本 `_agent_team_work_zone/resources/scripts/atwz_remote_collab.sh` 在本机 git 锁内执行。合并有冲突一律退回并报告用户，不自动解决，不 stash。
 
@@ -79,14 +79,14 @@ lead 的工位目录以 `_team` 结尾，且有 `roundtable/` 和 `TEAMMATE_INFO
    - 改名步骤（由后开始协作的一方照做）：
      1. 请所有成员运行 /checkpoint，等每人回 "Checkpoint written."，再逐个用 TaskStop 结束（做法同 /bench-teammate Step 3）；
      2. 把团队目录改名为新名字（新的 slug 只含小写字母和数字，目录名 `<新 slug>_team`）；
-     3. 改登记表 `TEAMMATE_INFO.json` 的 `team_name`、`lead_name` 和每个成员的 `name`（`<新 slug>-<角色>`），用带校验的 jq 写入；
+     3. 改登记表 `TEAMMATE_INFO.json` 的 `team_name`、`lead_name` 和每个成员的 `name`（`<新 slug>-<角色>`），用带校验的 jq 写入（同一条 Bash 命令里先放 PATH 行，见本技能代码块的第一行）；
      4. 把每个成员的工位目录改名为新名字，并改它 README 里的名字；
      5. 改 `_agent_team_work_zone/README.md` 项目组成员表里本团队那一行；
      6. 运行 `/reactivate-team`，按新名字重新派生成员；再运行一次 `/remote-collab start`。
 5. **记下对方的团队目录名和 lead 名**：`git ls-tree -d --name-only <远端>/<分支> -- _agent_team_work_zone/` 列出远端的目录，取以 `_team` 结尾、且本地没有的那些。
-   - 正好一个 → 就是对方：`git show <远端>/<分支>:./_agent_team_work_zone/<对方目录>/TEAMMATE_INFO.json | jq -r '.team_name, .lead_name'` 读出团队名和 lead 名。
+   - 正好一个 → 就是对方：`git show <远端>/<分支>:./_agent_team_work_zone/<对方目录>/TEAMMATE_INFO.json | jq -r '.team_name, .lead_name'` 读出团队名和 lead 名（同一条 Bash 命令里先放 PATH 行，见本技能代码块的第一行）。
    - 多个 → 列出来问用户哪个是对方。
-   - 没有（对方还没推过）→ 配置里 `partner_team` 和 `partner_lead` 写 null；查看成员每次查看时会补查，发现后告诉你，你再用 jq 把它们写进配置。
+   - 没有（对方还没推过）→ 配置里 `partner_team` 和 `partner_lead` 写 null；查看成员每次查看时会补查，发现后告诉你，你再用 jq 把它们写进配置（同一条 Bash 命令里先放 PATH 行，见本技能代码块的第一行）。
 6. **双方框架版本相同**：比较本地 `_agent_team_work_zone/VERSION` 与 `git show <远端>/<分支>:./_agent_team_work_zone/VERSION`。不同 → 提醒用户"两边的框架版本不同，合并时 `resources/`、`.claude/skills/` 等会大片冲突，建议先统一版本再开始"。不阻止。
 7. **工作目录有未提交改动**（`git status --porcelain` 有输出）→ 提醒一句"之后合并时，如果这些改动正好落在要合并进来的文件上，合并会被挡住"。不阻止。
 
@@ -101,6 +101,7 @@ lead 的工位目录以 `_team` 结尾，且有 `roundtable/` 和 `TEAMMATE_INFO
 ### 写配置
 
 ```bash
+_root='<项目根>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # Windows 上用安装程序放的 jq.exe；<项目根> 填包含 _agent_team_work_zone/ 的目录的绝对路径，原样粘贴（反斜杠写法也可以）
 cfg=_agent_team_work_zone/<团队目录名>/remote_collab.json
 ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 tmp="$(mktemp "$(dirname "$cfg")/.rc.XXXXXX")" \
@@ -114,10 +115,10 @@ tmp="$(mktemp "$(dirname "$cfg")/.rc.XXXXXX")" \
       watch_mode: $wmode, interval: $interval, script_interval: $sinterval,
       push_permission: null, push_permission_granted_at: null,
       started_at: $ts, stopped_at: null}' > "$tmp" \
-  && jq empty "$tmp" && mv "$tmp" "$cfg" && chmod 644 "$cfg" || rm -f "$tmp"
+  && jq empty < "$tmp" && mv "$tmp" "$cfg" && chmod 644 "$cfg" || rm -f "$tmp"
 ```
 
-配置已存在（重新 start）时不重写，只用 jq 更新当前方式的间隔（`interval` 或 `script_interval`，命令里给了才改）、`watch_mode`（刚问过才写）、`stopped_at: null`、`started_at`，以及前提检查新得到的值。
+配置已存在（重新 start）时不重写，只用 jq（同一条 Bash 命令里先放 PATH 行，见本技能代码块的第一行）更新当前方式的间隔（`interval` 或 `script_interval`，命令里给了才改）、`watch_mode`（刚问过才写）、`stopped_at: null`、`started_at`，以及前提检查新得到的值。
 
 兼容：旧配置没有 `watch_mode` → 按 `"teammate"` 处理，不改写；`schema_version` 仍为 1（只是新增字段）。`mode: "manual"` 时 `watch_mode` 不起作用。后台脚本方式下 `watcher: null`。
 
@@ -160,7 +161,7 @@ tmp="$(mktemp "$(dirname "$cfg")/.rc.XXXXXX")" \
 - 选 (a)、没有选、或回答含糊（例如"嗯""都行""你看着办"）→ `push_permission: "ask-each-time"`，`push_permission_granted_at` 保持 null。
 - 判断不出用户选了哪个时按 (a) 写，并告诉用户一句"按 (a) 记下了；要改成全自动，说'推送改成全自动'"。
 - 重新 start 时 `push_permission` 已有值就不再问。
-- 改选：用户之后说"推送改成全自动"或"推送每次问我"→ 用 jq 改 `push_permission`（改成 (b) 时同时写 `push_permission_granted_at: <当前时间>`，改成 (a) 时写 null），不用重新 start。
+- 改选：用户之后说"推送改成全自动"或"推送每次问我"→ 用 jq（同一条 Bash 命令里先放 PATH 行，见本技能代码块的第一行）改 `push_permission`（改成 (b) 时同时写 `push_permission_granted_at: <当前时间>`，改成 (a) 时写 null），不用重新 start。
 
 **第三问（同进程成员的缓存设置）**：订阅用户只有主会话默认 1 小时缓存；同进程显示的成员、子代理默认只有 5 分钟，所以同进程下查看成员每轮都不命中。Claude Code ≥ 2.1.242 可以用设置 `subagentPromptCacheTtl: "1h"`（或环境变量 `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=1h`）改成 1 小时。写问句前先判断，三条都满足才加第三问，否则不加、也不提：
 1. 显示方式是同进程：读 `~/.claude/settings.json` 的 `teammateMode`。没写或为 `"in-process"` → 同进程，加第三问；`"tmux"` 或 `"iterm2"` → 分窗格，不加；`"auto"` → 你的环境里有 `TMUX` 变量、或 `TERM_PROGRAM` 为 `iTerm.app` 时算分窗格，不加，否则算同进程，加。只有 `"auto"` 时才看这两个环境变量：在 tmux 里运行、但 `teammateMode` 写的是 `"in-process"` 时，成员仍是同进程显示。
@@ -170,12 +171,13 @@ tmp="$(mktemp "$(dirname "$cfg")/.rc.XXXXXX")" \
 用户选第 1 种、且第三问回答同意时，这样写：
 
 ```bash
+_root='<项目根>'; command -v cygpath >/dev/null 2>&1 && _root=$(cygpath -u -- "$_root"); [ -d "$_root/.claude/bin" ] && PATH="$_root/.claude/bin:$PATH"   # Windows 上用安装程序放的 jq.exe；<项目根> 填包含 _agent_team_work_zone/ 的目录的绝对路径，原样粘贴（反斜杠写法也可以）
 f=.claude/settings.local.json
 [ -f "$f" ] || echo '{}' > "$f"
 cp -p "$f" "$f.bak.$(date -u +%Y%m%d%H%M%S)" \
   && tmp="$(mktemp "$(dirname "$f")/.settings.XXXXXX")" \
-  && jq '.subagentPromptCacheTtl = "1h"' "$f" > "$tmp" \
-  && jq empty "$tmp" && mv "$tmp" "$f" || rm -f "$tmp"
+  && jq '.subagentPromptCacheTtl = "1h"' < "$f" > "$tmp" \
+  && jq empty < "$tmp" && mv "$tmp" "$f" || rm -f "$tmp"
 ```
 
 - 原文件 `jq empty` 不过（不是合法 JSON）→ 不写，告诉用户文件格式有问题、请先修。
@@ -185,8 +187,8 @@ cp -p "$f" "$f.bak.$(date -u +%Y%m%d%H%M%S)" \
 
 ### 派生查看成员（查看成员方式；团队工位才做）
 
-- 配置的 `watcher` 已在登记表里：先看它的 `status`。`status` 为 benched（例如 `/bench-teammate` 刚把它下线）→ 不给它发任何消息（给被 TaskStop 停掉的成员发消息，会把它带着旧对话重新启动），直接按下面"已登记但不在"一条派生。`status` 为 active、且本会话里它还在（发一条 SendMessage 不报"不可寻址"）→ 不重新派生，只给它发"开始"消息：`[remote-collab] start <间隔>：读 <项目根>/.claude/skills/remote-collab/watcher_rules.md，照它执行。`（`<间隔>` 取配置里的 `interval`，`<项目根>` 换成项目根目录的绝对路径。）
-- 否则按 `/add-teammate` 的第 4 步（工位骨架、登记表）和派生做法新增它，用户输入 `start` 就是同意，不再问。登记项：`name` = `<slug>-remotewatch`，`role_source` = `{"type": "subagent", "subagent_name": "tracker"}`，`model` = `haiku`（与 tracker 一样，不受按订阅定模型的策略影响，也不计入它的人数上限），`plan_mode_gating` = false。Agent 调用：`subagent_type="tracker"`、`model="haiku"`、`name="<slug>-remotewatch"`，派生提示用下面的模板。
+- 配置的 `watcher` 已在登记表里：先看它的 `status`。`status` 为 benched（例如 `/bench-teammate` 刚把它下线）→ 不给它发任何消息（给被 TaskStop 停掉的成员发消息，会把它带着旧对话重新启动），直接按下面"已登记但不在"一条派生。`status` 为 active、且本会话里它还在（发一条 SendMessage 不报错说找不到这个名字）→ 不重新派生，只给它发"开始"消息：`[remote-collab] start <间隔>：读 <项目根>/.claude/skills/remote-collab/watcher_rules.md，照它执行。`（`<间隔>` 取配置里的 `interval`，`<项目根>` 换成项目根目录的绝对路径。）
+- 否则按 `/add-teammate` 的第 4 步（工位骨架、登记表）和派生做法新增它，用户输入 `start` 就是同意，不再问。登记项：`name` = `<slug>-remotewatch`，`role_source` = `{"type": "subagent", "subagent_name": "tracker"}`，`model` = `haiku`（与 tracker 一样，不受按订阅定模型的策略影响，也不计入它的建议人数），`plan_mode_gating` = false。Agent 调用：`subagent_type="tracker"`、`model="haiku"`、`name="<slug>-remotewatch"`，派生提示用下面的模板。
 - 已登记但不在（例如重启后）→ 用 `/reactivate-team <slug>-remotewatch` 单独唤回（这种调用不会触发 `/reactivate-team` 的 Step 4b，不会多发一条"开始"消息），再发"开始"消息。
 
 **把两种查看方式下的通知和消息怎么处理写进你自己的 README**（只写在本技能里不够，你下一回合未必会读到它）。下面这段写进你的工位 README（`<团队目录>/README.md`；团队工位写在团队负责人专属章节里），`<slug>` 换成本团队的 slug。两种方式都写这一整段：
@@ -306,7 +308,7 @@ cd "<项目根>" && bash _agent_team_work_zone/resources/scripts/atwz_remote_col
 3. 用 `/bench-teammate <slug>-remotewatch` 让它下线（保留工位，下次 `start` 时叫回）。
 
    后台脚本方式时，第 2、3 步换成运行 `RC watch-stop CFG`（本会话里记得后台任务 ID 的，也可以用 TaskStop 结束）。进程会打印 `watch_stopped`，你被唤起时什么都不做。输出 `watch_stop_failed pid=<n>` → 把进程号告诉用户，请用户决定是否手动结束。
-4. 配置用 jq 写 `stopped_at: <当前时间>`。
+4. 配置用 jq 写 `stopped_at: <当前时间>`（同一条 Bash 命令里先放 PATH 行，见本技能代码块的第一行）。
 5. 告诉用户一句：已停止定时查看，之后需要时可以手动 pull / push，或重新 start。第 1 步没有推送时再加一句：还有未推送的团队文件，需要时说"推送"。
 
 ## status

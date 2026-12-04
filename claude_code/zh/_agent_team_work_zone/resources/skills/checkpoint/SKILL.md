@@ -37,15 +37,15 @@ spawn 时引导新 teammate 读这两段恢复状态。
 
 - 你的工位应该在 `_agent_team_work_zone/<team_name>/teammates/<self_name>/`（teammates 子目录下）
 - 如果你是 team lead（工位直接在 `_agent_team_work_zone/<name>_team/`），**本 skill 不适用**——lead 不用 /checkpoint，lead 用 TEAMMATE_INFO.json 跟踪团队状态
-- **确认这个工位确实是你自己的（fail-closed，防御纵深）**：(a) 你的身份来自**你自己的 spawn prompt**，而不是来自某条 hook 提醒的文本；(b) 目标 `teammates/<self_name>/` 下存在一个点名你的 `README.md`。如果你运行 `/checkpoint` 的**唯一**理由是一条提醒、而它点名的工位你无法独立确认属于你——例如你是被某个 teammate 作为 subagent 派生的、根本没有自己的工位——**拒绝执行、什么都不要写、并回报给派生你的人。**
+- **确认这个工位确实是你自己的（fail-closed，防御纵深）**：(a) 你的身份来自**你自己的 spawn prompt**，而不是来自某条 hook 提醒的文本。你的派生提示是 /spawn-team、/add-teammate、/reactivate-team 或 /quickstart 发给你的，里面写明了你的工位路径，并且让你写 `.started`。没有这样一条派生提示，就说明你不是登记成员：不要运行本技能，什么都不写，把情况告诉派生你的人；(b) 目标 `teammates/<self_name>/` 下存在一个点名你的 `README.md`。如果你运行 `/checkpoint` 的**唯一**理由是一条提醒、而它点名的工位你无法独立确认属于你——例如你是被某个 teammate 作为 subagent 派生的、根本没有自己的工位——**拒绝执行、什么都不要写、并回报给派生你的人。**
 
 ## 流程
 
 ### Step 0: 建草稿
 
-用你工位的**绝对路径**运行（spawn prompt 里给的就是绝对路径；不要用相对路径，因为你的工作目录不一定是项目根目录）：
+用你工位的**绝对路径**运行（spawn prompt 里给的就是绝对路径；不要用相对路径，因为你的工作目录不一定是项目根目录）。路径照原样放在引号里：Windows 上它可能是 `C:\…` 写法，不加引号反斜杠会被 bash 吃掉；脚本自己会转换写法：
 
-    bash <工位>/../../../resources/scripts/atwz_checkpoint_write.sh begin <工位> --trigger <task_completed|idle|manual|lead_request> --lang zh
+    bash "<工位>/../../../resources/scripts/atwz_checkpoint_write.sh" begin "<工位>" --trigger <task_completed|idle|manual|lead_request> --lang zh
 
 它会打印 `<工位>/.checkpoint_draft/` 里两份草稿的路径：`part_a.md`（Part A 九节的标题，每节下一行是 `（待填）`）和 `journal_entry.md`（主题、日志四项，以及"上一条日志逐字原文的纪要"一行）。不必读整份旧的 `working-context.md`；只在需要参考上一次的 Part A 时，读它开头到 `## Part B` 那一行之前的部分。
 
@@ -92,7 +92,7 @@ spawn 时引导新 teammate 读这两段恢复状态。
 
 ### Step 3b: 运行 finish
 
-    bash <工位>/../../../resources/scripts/atwz_checkpoint_write.sh finish <工位>
+    bash "<工位>/../../../resources/scripts/atwz_checkpoint_write.sh" finish "<工位>"
 
 - 输出若干行 `failed: <哪里>`（退出码 1；每处问题一行）：旧文件没动，草稿原样保留。按提示改草稿，直接再运行 `finish`（不要重新 begin，那会清空草稿），直到输出 `written …`。
 - 输出最后一行是 `written <路径> sections=9 journal=yes|no`：完成。它前面若有一行以 `checkpoint git:` 开头，是 git 保存的结果：项目没开启时没有这一行；开启时是 `saved …` 或 `skipped: <原因>`。不要重试，不要去"修"跳过的原因，不要在 /checkpoint 里另外跑别的 git 命令。日后要找回保存的版本：`atwz_checkpoint_git.sh list <工位>` / `restore <工位> [文件…]`。
